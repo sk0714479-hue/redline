@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Redline — Institutional Filing, Tax & Peer Workbench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #faf9f6; --surface: #ffffff; --border: #e5e2dc;
+      --text: #18181b; --muted: #6b6862;
+      --high: #991b1b; --high-bg: #fef2f2;
+      --med: #92400e; --med-bg: #fffbeb;
+      --low: #1e40af; --low-bg: #eff6ff;
+      --ok: #166534; --ok-bg: #f0fdf4;
+      --accent: #0f172a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'IBM Plex Sans', sans-serif; background: var(--bg); color: var(--text);
+      height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+    header {
+      height: 52px; border-bottom: 1px solid var(--border); background: var(--surface);
+      padding: 0 18px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: baseline; gap: 10px; }
+    .brand h1 { font-family: 'Newsreader', serif; font-size: 20px; font-weight: 600; }
+    .brand span { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+    .actions { display: flex; align-items: center; gap: 6px; }
+    .file-label, button.secondary {
+      font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 500;
+      padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px;
+      cursor: pointer; background: var(--bg); color: var(--text);
+    }
+    #pdfInput { display: none; }
+    button.primary {
+      font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 500;
+      background: var(--accent); color: #fff; border: none; padding: 7px 13px; border-radius: 4px; cursor: pointer;
+    }
+    main { display: grid; grid-template-columns: 290px 1fr; flex: 1; overflow: hidden; }
+    aside {
+      border-right: 1px solid var(--border); background: var(--surface);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .sidebar-head {
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--muted);
+      text-transform: uppercase; display: flex; justify-content: space-between;
+    }
+    .nav-btn {
+      font-weight: 500; font-size: 12.5px; border-bottom: 1px solid var(--border);
+      padding: 10px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+    }
+    .nav-btn.active { background: var(--bg); box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+    .score-pill {
+      font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 600;
+      padding: 2px 7px; border-radius: 99px; background: var(--bg); border: 1px solid var(--border);
+    }
+    .filter-area { padding: 9px 12px; border-bottom: 1px solid var(--border); background: var(--bg); }
+    .search-input {
+      width: 100%; padding: 6px 8px; font-size: 12px; border: 1px solid var(--border);
+      border-radius: 3px; background: var(--surface); margin-bottom: 6px; outline: none;
+    }
+    .filter-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .chip {
+      font-family: 'JetBrains Mono', monospace; font-size: 9.5px; padding: 3px 6px;
+      border: 1px solid var(--border); background: var(--surface); border-radius: 3px; cursor: pointer; color: var(--muted);
+    }
+    .chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .flag-list { overflow-y: auto; flex: 1; }
+    .flag-item { padding: 11px 14px; border-bottom: 1px solid var(--border); cursor: pointer; }
+    .flag-item:hover, .flag-item.active { background: var(--bg); }
+    .flag-item.active { box-shadow: inset 3px 0 0 var(--accent); }
+    .flag-meta { display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 10px; margin-bottom: 3px; }
+    .sev-tag { font-weight: 500; padding: 1px 5px; border-radius: 2px; text-transform: uppercase; }
+    .sev-High { color: var(--high); background: var(--high-bg); }
+    .sev-Medium { color: var(--med); background: var(--med-bg); }
+    .sev-Low { color: var(--low); background: var(--low-bg); }
+    .flag-title { font-size: 12.5px; font-weight: 500; line-height: 1.35; }
+    .flag-cat { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .workspace { display: flex; flex-direction: column; overflow: hidden; }
+    .split-area { display: flex; flex: 1; overflow: hidden; }
+    section.viewer { overflow-y: auto; padding: 24px 32px; background: var(--bg); flex: 1; }
+    .pdf-pane { width: 45%; border-left: 1px solid var(--border); background: #27272a; display: none; flex-direction: column; }
+    .pdf-pane.open { display: flex; }
+    .pdf-pane iframe { flex: 1; width: 100%; border: none; }
+
+    .doc-sheet { max-width: 920px; margin: 0 auto; }
+    .doc-kicker { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--muted); text-transform: uppercase; margin-bottom: 6px; }
+    .doc-title { font-family: 'Newsreader', serif; font-size: 28px; font-weight: 500; margin-bottom: 10px; }
+    .doc-body { font-size: 14px; line-height: 1.6; color: #27272a; margin-bottom: 18px; }
+    .doc-rule { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
+    .doc-label { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
+
+    .metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .metric-card { background: var(--surface); border: 1px solid var(--border); padding: 11px 13px; }
+    .metric-label { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; color: var(--muted); text-transform: uppercase; }
+    .metric-val { font-family: 'Newsreader', serif; font-size: 20px; font-weight: 600; margin-top: 3px; }
+    .metric-chg { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+    .chart-card { background: var(--surface); border: 1px solid var(--border); padding: 14px; }
+    .chart-card canvas { max-height: 210px; }
+
+    .math-alert { background: var(--high-bg); border: 1px solid #fecaca; color: var(--high); padding: 10px 14px; font-size: 12.5px; margin-bottom: 14px; }
+
+    .promise-table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); margin-bottom: 18px; font-size: 12.5px; }
+    .promise-table th, .promise-table td { text-align: left; padding: 9px 11px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .promise-table th { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; text-transform: uppercase; color: var(--muted); background: var(--bg); }
+    .status-badge { font-family: 'JetBrains Mono', monospace; font-size: 10px; padding: 2px 6px; border-radius: 2px; }
+    .status-Met { background: var(--ok-bg); color: var(--ok); }
+    .status-Missed { background: var(--high-bg); color: var(--high); }
+    .status-In { background: var(--med-bg); color: var(--med); }
+
+    .diff-line { padding: 8px 12px; border: 1px solid var(--border); margin-bottom: 6px; font-size: 12.5px; line-height: 1.5; background: var(--surface); }
+    .diff-removed { background: var(--high-bg); border-left: 3px solid var(--high); color: var(--high); }
+    .diff-added { background: var(--ok-bg); border-left: 3px solid var(--ok); color: var(--ok); }
+
+    .tone-box { background: var(--surface); border: 1px solid var(--border); padding: 14px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .tone-bar-bg { flex: 1; height: 8px; background: var(--border); border-radius: 99px; overflow: hidden; }
+    .tone-bar-fill { height: 100%; background: var(--accent); }
+
+    .highlights-list { list-style: none; display: flex; flex-direction: column; gap: 7px; margin-bottom: 18px; }
+    .highlights-list li { background: var(--surface); border: 1px solid var(--border); padding: 9px 13px; font-size: 13px; }
+
+    .citation-box { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--high); padding: 16px 18px; }
+    .citation-box.Medium { border-left-color: var(--med); }
+    .citation-box.Low { border-left-color: var(--low); }
+    .citation-quote { font-family: 'Newsreader', serif; font-size: 16.5px; font-style: italic; line-height: 1.5; }
+    .citation-foot { margin-top: 10px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--muted); }
+    .disclaimer { margin-top: 22px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 11.5px; color: var(--muted); }
+
+    .chat-bar { border-top: 1px solid var(--border); background: var(--surface); padding: 9px 20px; display: flex; flex-direction: column; gap: 6px; }
+    .chat-response { font-size: 12.5px; line-height: 1.5; background: var(--bg); border: 1px solid var(--border); padding: 8px 12px; max-height: 100px; overflow-y: auto; display: none; }
+    .chat-row { display: flex; gap: 8px; }
+    .chat-input { flex: 1; padding: 7px 11px; font-size: 12.5px; border: 1px solid var(--border); border-radius: 4px; outline: none; }
+
+    @media print {
+      header, aside, .chat-bar, .pdf-pane { display: none !important; }
+      body, main, .workspace, .split-area, section.viewer { height: auto; overflow: visible; display: block; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <h1>Redline</h1>
+      <span>Tax, Forensic & Peer Workbench</span>
+    </div>
+    <div class="actions">
+      <div style="position:relative;">
+        <input id="tickerInput" type="text" autocomplete="off" placeholder="Search company (type a letter…)" style="padding:6px 10px;font-size:12px;border:1px solid var(--border);border-radius:4px;width:230px;" oninput="handleSuggest(this.value)" onkeydown="if(event.key==='Enter') searchCompany()" />
+        <div id="suggestBox" style="display:none;position:absolute;top:34px;left:0;width:290px;background:#fff;border:1px solid var(--border);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,0.08);z-index:99;max-height:240px;overflow-y:auto;"></div>
+      </div>
+      <button class="secondary" onclick="searchCompany()">Search</button>
+      <button class="secondary" onclick="exportExcel()">Export Excel</button>
+      <button class="secondary" onclick="togglePdfPane()">Split PDF</button>
+      <button class="secondary" onclick="window.print()">Download Brief</button>
+      <label class="file-label" for="pdfInput" id="fileLabel">Choose 1+ PDFs</label>
+      <input type="file" id="pdfInput" accept=".pdf" multiple />
+      <button class="primary" onclick="analyze()">Run Audit</button>
+    </div>
+  </header>
+
+  <main>
+    <aside>
+      <div class="sidebar-head">
+        <span id="sidebarTitle">Sample Company</span>
+        <span id="statusText">Ready</span>
+      </div>
+      <div class="nav-btn active" id="overviewBtn" onclick="showOverview()">
+        <span>Overview, Tax & Math</span>
+        <span class="score-pill" id="riskScorePill">Risk: --</span>
+      </div>
+      <div class="nav-btn" id="diffBtn" onclick="showDiffView()">
+        <span>Redline Diff (2 PDFs)</span>
+        <span class="score-pill">FY Δ</span>
+      </div>
+      <div class="nav-btn" id="matrixBtn" onclick="showMatrixView()">
+        <span>Peer Matrix Mode</span>
+        <span class="score-pill">Grid</span>
+      </div>
+      <div class="nav-btn" id="compareBtn" onclick="showCompareView()">
+        <span>Compare Tickers</span>
+        <span class="score-pill">Live</span>
+      </div>
+      <div id="watchlistBox" style="padding:8px 14px;border-bottom:1px solid var(--border);background:var(--bg);display:none;">
+        <div class="metric-label" style="margin-bottom:5px;">Watchlist ★</div>
+        <div id="watchlistItems" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
+      </div>
+      <div class="filter-area">
+        <input class="search-input" id="searchInput" type="text" placeholder="Search flags..." oninput="renderSidebar()" />
+        <div class="filter-chips">
+          <span class="chip active" onclick="setFilter('All', this)">All</span>
+          <span class="chip" onclick="setFilter('High', this)">High</span>
+          <span class="chip" onclick="setFilter('Auditor', this)">Auditor</span>
+          <span class="chip" onclick="setFilter('Related', this)">Related</span>
+          <span class="chip" onclick="setFilter('Tax', this)">Tax</span>
+        </div>
+      </div>
+      <div class="flag-list" id="flagList"></div>
+    </aside>
+
+    <div class="workspace">
+      <div class="split-area">
+        <section class="viewer">
+          <div class="doc-sheet" id="docView"></div>
+        </section>
+        <div class="pdf-pane" id="pdfPane"><iframe id="pdfFrame"></iframe></div>
+      </div>
+
+      <div class="chat-bar">
+        <div class="chat-response" id="chatResponse"></div>
+        <div class="chat-row">
+          <input class="chat-input" id="chatInput" type="text" placeholder="Ask the filing anything (e.g., How much income tax was paid in cash?)" onkeydown="if(event.key==='Enter') askFiling()" />
+          <button class="primary" onclick="askFiling()">Ask</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+    let charts = [];
+    let activeFilter = "All";
+    let currentPdfUrl = null;
+    let suggestTimer = null;
+    let selectedYears = 5;
+    let currentSymbol = null;
+    let livePriceTimer = null;
+    let stockChartInstance = null;
+    let watchlist = JSON.parse(localStorage.getItem("redline_watchlist") || "[]");
+
+    let reportData = {
+      company_name: "Sample Manufacturing Ltd.",
+      fiscal_period: "FY23 – FY25",
+      summary: "Diversified industrial manufacturer with strong revenue expansion. Operating margins improved steadily, though overdue receivables and pending tax disputes warrant monitoring.",
+      operational_kpis: [
+        { label: "Active Plants", value: "14", note: "+2 YoY" },
+        { label: "Capacity Utilization", value: "84%", note: "+320 bps" },
+        { label: "Order Book", value: "₹2,410 Cr", note: "1.3x Rev" }
+      ],
+      management_tone: {
+        score: 72,
+        label: "Confident",
+        hedge_words: ["raw material volatility", "deferred capex"],
+        summary: "Clear guidance with measured caution on export freight costs."
+      },
+      key_metrics: [
+        { label: "Revenue (FY25)", value: "₹1,850 Cr", change: "+32% YoY" },
+        { label: "Net Profit (FY25)", value: "₹250 Cr", change: "+39% YoY" },
+        { label: "Operating Margin", value: "13.5%", change: "+60 bps" },
+        { label: "Debt / Equity", value: "0.42x", change: "Improving" }
+      ],
+      financial_bars: { labels: ["FY23", "FY24", "FY25"], revenue: [1000, 1400, 1850], profit: [100, 180, 250], unit: "₹ Cr" },
+      revenue_mix: { labels: ["Core Products", "Services & AMC", "Exports"], values: [58, 24, 18], title: "Revenue Mix (%)" },
+      math_engine: {
+        forensic: { altman_z: 3.42, altman_zone: "Safe Zone", beneish_m: -2.18, beneish_zone: "Unlikely Manipulator", piotroski_f: 7, piotroski_max: 8, cash_conversion_trap: false },
+        tax: { tax_expense: 78.4, cash_tax_paid: 64.2, effective_tax_rate_pct: 23.8, statutory_tax_rate_pct: 25.17, etr_gap_bps: -137, cash_tax_vs_expense_pct: 81.9, deferred_tax_asset: 12.1, deferred_tax_liab: 28.4, disputed_tax: 42.5, disputed_tax_pct_nw: 3.8, disputed_tax_pct_pat: 17.0 },
+        dupont: { net_margin_pct: 13.5, asset_turnover: 1.12, equity_multiplier: 1.48, roe_pct: 22.4, roce_pct: 21.1 },
+        efficiency: { dso_days: 64.2, dio_days: 41.5, dpo_days: 38.0, ccc_days: 67.7 },
+        solvency: { current_ratio: 1.65, quick_ratio: 1.24, debt_to_equity: 0.42, debt_to_ebitda: 1.15, interest_coverage: 6.4, ocf_to_pat_pct: 82.0 },
+        valuation: { fcf: 145, rev_growth_pct: 32.1, pat_growth_pct: 38.9, wacc_pct: 11.4, ev_ebitda: 14.2, fcf_yield_pct: 3.1 },
+        governance: { contingent_pct_nw: 14.2, rpt_pct_rev: 6.8, audit_fee: 1.4, non_audit_fee: 0.3, audit_fee_pct_rev: 0.08, non_audit_to_audit_ratio: 0.21, ceo_remuneration: 8.5, ceo_pay_pct_pat: 3.4, promoter_pledge_pct: 2.0, pledge_delta_pct: -1.5 },
+        cash_bridge: { ebitda: 310, ocf: 205, capex: -60, fcf: 145 },
+        debt_wall: { lt_1y: 85, y1_3: 190, gt_3y: 210 }
+      },
+      comparison_highlights: [
+        "Revenue grew from ₹1,000 Cr in FY23 to ₹1,850 Cr in FY25.",
+        "Cash tax paid (₹64.2 Cr) was 81.9% of reported tax expense (₹78.4 Cr)."
+      ],
+      promise_tracker: [
+        { topic: "Operating Margin", promise: "Guided 13%+", reality: "Delivered 13.5%", status: "Met" }
+      ],
+      red_flags: [
+        {
+          severity: "High", category: "Tax Dispute",
+          title: "Disputed GST & Income Tax demands pending",
+          explanation: "Contingent tax litigation represents 17% of annual Net Profit.",
+          quote: "Disputed indirect and direct tax demands pending before appellate authorities amount to ₹42.5 crore.",
+          page: 192
+        }
+      ]
+    };
+
+    document.getElementById("pdfInput").addEventListener("change", (e) => {
+      const files = e.target.files;
+      document.getElementById("fileLabel").textContent = files.length === 1 ? (files[0].name.length > 20 ? files[0].name.slice(0, 18) + "…" : files[0].name) : `${files.length} PDFs Selected`;
+      if (files.length > 0) {
+        if (currentPdfUrl) URL.revokeObjectURL(currentPdfUrl);
+        currentPdfUrl = URL.createObjectURL(files[0]);
+        document.getElementById("pdfFrame").src = currentPdfUrl;
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#tickerInput") && !e.target.closest("#suggestBox")) {
+        const b = document.getElementById("suggestBox");
+        if (b) b.style.display = "none";
+      }
+    });
+
+    function togglePdfPane() { document.getElementById("pdfPane").classList.toggle("open"); }
+    function jumpToPdfPage(pageNum) {
+      if (!currentPdfUrl || !pageNum) return;
+      document.getElementById("pdfPane").classList.add("open");
+      document.getElementById("pdfFrame").src = `${currentPdfUrl}#page=${pageNum}`;
+    }
+
+    const fmt = (v, suffix = "") => (v === null || v === undefined ? "N/A" : `${v}${suffix}`);
+
+    function computeRiskScore() {
+      let score = 0;
+      (reportData.red_flags || []).forEach(f => {
+        score += f.severity === "High" ? 22 : f.severity === "Medium" ? 12 : 5;
+        if ((f.category || "").toLowerCase().includes("auditor")) score += 8;
+      });
+      if (reportData.math_engine?.forensic?.cash_conversion_trap) score += 15;
+      return Math.min(100, score);
+    }
+
+    function setFilter(f, el) {
+      activeFilter = f;
+      document.querySelectorAll(".filter-chips .chip").forEach(c => c.classList.remove("active"));
+      el.classList.add("active");
+      renderSidebar();
+    }
+
+    function renderSidebar() {
+      const score = computeRiskScore();
+      const pill = document.getElementById("riskScorePill");
+      pill.textContent = `Risk: ${score}/100`;
+      pill.style.color = score >= 60 ? "var(--high)" : score >= 30 ? "var(--med)" : "var(--ok)";
+
+      const q = (document.getElementById("searchInput").value || "").toLowerCase();
+      document.getElementById("flagList").innerHTML = (reportData.red_flags || []).map((flag, i) => {
+        const matchQ = !q || (flag.title + " " + flag.category + " " + flag.explanation).toLowerCase().includes(q);
+        const matchF = activeFilter === "All" || flag.severity === activeFilter || (flag.category || "").toLowerCase().includes(activeFilter.toLowerCase());
+        if (!matchQ || !matchF) return "";
+        return `
+          <div class="flag-item" id="flag-${i}" onclick="selectFlag(${i})">
+            <div class="flag-meta"><span class="sev-tag sev-${flag.severity}">${flag.severity}</span><span>p. ${flag.page}</span></div>
+            <div class="flag-title">${flag.title}</div>
+            <div class="flag-cat">${flag.category}</div>
+          </div>`;
+      }).join("");
+    }
+
+    function clearActive() {
+      document.querySelectorAll(".nav-btn, .flag-item").forEach(el => el.classList.remove("active"));
+    }
+
+    function card(label, val, sub = "") {
+      return `<div class="metric-card"><div class="metric-label">${label}</div><div class="metric-val">${val}</div><div class="metric-chg">${sub}</div></div>`;
+    }
+
+    function showOverview() {
+      clearActive();
+      document.getElementById("overviewBtn").classList.add("active");
+      const m = reportData.math_engine || {};
+      const f = m.forensic || {}, t = m.tax || {}, d = m.dupont || {}, e = m.efficiency || {}, s = m.solvency || {}, v = m.valuation || {}, g = m.governance || {};
+      const u = reportData.financial_bars?.unit || "₹ Cr";
+      const tone = reportData.management_tone || {};
+      const isTickerMode = reportData.source === "ticker";
+
+      const trapBanner = f.cash_conversion_trap ? `<div class="math-alert"><strong>Cash Conversion Trap Detected:</strong> Operating cash flow is less than 70% of reported Net Profit—verify receivables and revenue recognition.</div>` : "";
+
+      const kpisHtml = (reportData.operational_kpis || []).length ? `
+        <div class="doc-label">Operational KPIs & Unit Economics</div>
+        <div class="metrics-grid">${reportData.operational_kpis.map(k => card(k.label, k.value, k.note || "")).join("")}</div>` : "";
+
+      const toneHtml = (!isTickerMode && tone.label) ? `
+        <div class="doc-label">Management Tone & Candor Score</div>
+        <div class="tone-box">
+          <div><strong>${tone.label}</strong> (${tone.score ?? "--"}/100)<div class="metric-chg">${tone.summary || ""}</div></div>
+          <div class="tone-bar-bg"><div class="tone-bar-fill" style="width:${Math.min(100, Math.max(0, tone.score || 50))}%"></div></div>
+        </div>` : "";
+
+      const govHtml = isTickerMode
+        ? `<div class="metric-card" style="margin:14px 0;border-left:3px solid var(--accent);"><div class="metric-label">Footnote Data (PDF Only)</div><div class="metric-chg" style="margin-top:4px;font-size:12.5px;color:var(--text);">Upload the official Annual Report PDF and click <strong>Run Audit</strong> to unlock Audit Fees, Non-Audit Fees, Disputed Tax, CEO Remuneration, Promoter Pledge & Red Flags.</div></div>`
+        : `<div class="doc-label">Governance, Auditor Fees & Executive Pay</div>
+           <div class="metrics-grid">
+             ${card("Audit Fee", fmt(g.audit_fee, ` ${u}`), `${fmt(g.audit_fee_pct_rev, "%")} of Rev`)}
+             ${card("Non-Audit / Audit", fmt(g.non_audit_to_audit_ratio, "x"), `Fee: ${fmt(g.non_audit_fee, ` ${u}`)}`)}
+             ${card("CEO Remuneration", fmt(g.ceo_remuneration, ` ${u}`), `${fmt(g.ceo_pay_pct_pat, "%")} of PAT`)}
+             ${card("Promoter Pledge", fmt(g.promoter_pledge_pct, "%"), `YoY Δ: ${fmt(g.pledge_delta_pct, "%")}`)}
+             ${card("Contingent / NW", fmt(g.contingent_pct_nw, "%"), `RPT / Rev: ${fmt(g.rpt_pct_rev, "%")}`)}
+           </div>`;
+
+      const dcfHtml = (v.fcf && v.fcf > 0) ? `
+        <div class="doc-label">Interactive DCF Valuation Calculator</div>
+        <div class="chart-card" style="margin-bottom:16px;">
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:12px;">
+            <div>
+              <div class="metric-label">5Y FCF Growth: <span id="dcfGrowthLbl">12%</span></div>
+              <input id="dcfGrowth" type="range" min="0" max="35" value="12" style="width:100%;" oninput="recalcDCF()" />
+            </div>
+            <div>
+              <div class="metric-label">Discount Rate (WACC): <span id="dcfWaccLbl">${v.wacc_pct || 11}%</span></div>
+              <input id="dcfWacc" type="range" min="6" max="20" step="0.5" value="${v.wacc_pct || 11}" style="width:100%;" oninput="recalcDCF()" />
+            </div>
+            <div>
+              <div class="metric-label">Terminal Growth: <span id="dcfTermLbl">4%</span></div>
+              <input id="dcfTerm" type="range" min="1" max="6" step="0.5" value="4" style="width:100%;" oninput="recalcDCF()" />
+            </div>
+          </div>
+          <div id="dcfOutput" style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid var(--border);font-size:13px;"></div>
+        </div>` : "";
+
+      const promises = reportData.promise_tracker || [];
+      const promiseHtml = promises.length ? `
+        <div class="doc-label">Management Promise Tracker</div>
+        <table class="promise-table"><thead><tr><th>Topic</th><th>Promise</th><th>Reality</th><th>Status</th></tr></thead>
+        <tbody>${promises.map(p => `<tr><td><strong>${p.topic}</strong></td><td>${p.promise}</td><td>${p.reality}</td><td><span class="status-badge status-${(p.status||"In").split(" ")[0]}">${p.status}</span></td></tr>`).join("")}</tbody></table>` : "";
+
+      document.getElementById("docView").innerHTML = `
+        <div class="doc-kicker">${reportData.fiscal_period || "Annual Report Analysis"} &nbsp;·&nbsp; Risk Score: ${computeRiskScore()}/100</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+          <h2 class="doc-title" style="margin-bottom:0;">${reportData.company_name || "Company Overview"}</h2>
+          ${reportData.symbol ? `<button class="secondary" onclick="toggleWatchlist('${reportData.symbol}')">${isWatched(reportData.symbol) ? "★ Saved" : "☆ Save to Watchlist"}</button>` : ""}
+        </div>
+        <p class="doc-body">${reportData.summary || ""}</p>
+        ${trapBanner}
+
+        <div id="livePriceBanner" style="display:none;background:var(--surface);border:1px solid var(--border);padding:12px 16px;margin-bottom:14px;justify-content:space-between;align-items:center;">
+          <div>
+            <span class="metric-label">Live Market Price</span>
+            <div id="livePriceVal" style="font-family:'Newsreader',serif;font-size:24px;font-weight:600;">--</div>
+          </div>
+          <div id="livePriceChg" style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;">--</div>
+        </div>
+
+        <div class="chart-card" id="stockHistoryCard" style="margin-bottom:14px;display:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+            <div class="doc-label" style="margin:0;">Stock Price History <span id="stockSinceLabel" style="font-weight:400;"></span></div>
+            <div style="display:flex;gap:4px;">
+              <span class="chip" onclick="loadStockHistory('1mo')">1M</span>
+              <span class="chip" onclick="loadStockHistory('6mo')">6M</span>
+              <span class="chip" onclick="loadStockHistory('1y')">1Y</span>
+              <span class="chip" onclick="loadStockHistory('3y')">3Y</span>
+              <span class="chip" onclick="loadStockHistory('5y')">5Y</span>
+              <span class="chip active" onclick="loadStockHistory('max')">MAX (IPO)</span>
+            </div>
+          </div>
+          <canvas id="stockChart" style="max-height:220px;"></canvas>
+        </div>
+
+        <div class="metrics-grid">${(reportData.key_metrics || []).map(x => card(x.label, x.value, x.change || "")).join("")}</div>
+        ${kpisHtml}
+        ${toneHtml}
+
+        <div class="charts-grid">
+          <div class="chart-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;">
+              <div class="doc-label" style="margin:0;">Revenue vs. Net Profit (${u})</div>
+              <div style="display:flex;gap:4px;align-items:center;">
+                <span class="chip" onclick="setYears(2)">2Y</span>
+                <span class="chip" onclick="setYears(3)">3Y</span>
+                <span class="chip" onclick="setYears(5)">5Y</span>
+                <span class="chip" onclick="setYears(20)">All</span>
+                <input id="customYearsInput" type="number" min="1" max="30" placeholder="Yrs" style="width:46px;padding:2px 4px;font-size:10px;border:1px solid var(--border);border-radius:3px;" onkeydown="if(event.key==='Enter') setYears(this.value)" />
+              </div>
+            </div>
+            <canvas id="barChart"></canvas>
+          </div>
+          <div class="chart-card"><div class="doc-label">${reportData.revenue_mix?.title || "Revenue Mix (%)"}</div><canvas id="pieChart"></canvas></div>
+          <div class="chart-card"><div class="doc-label">Cash Flow Bridge (${u})</div><canvas id="bridgeChart"></canvas></div>
+          <div class="chart-card"><div class="doc-label">Debt Maturity Wall (${u})</div><canvas id="debtChart"></canvas></div>
+        </div>
+
+        <div class="doc-label">Tax Forensics (Direct Tax, Cash Paid & Disputes)</div>
+        <div class="metrics-grid">
+          ${card("Tax Expense (P&L)", fmt(t.tax_expense, ` ${u}`), `ETR: ${fmt(t.effective_tax_rate_pct, "%")}`)}
+          ${card("Cash Tax Paid", fmt(t.cash_tax_paid, ` ${u}`), `${fmt(t.cash_tax_vs_expense_pct, "%")} of P&L tax`)}
+          ${card("ETR vs Statutory", fmt(t.etr_gap_bps, " bps"), `Base: ${fmt(t.statutory_tax_rate_pct, "%")}`)}
+          ${isTickerMode ? "" : card("Disputed Tax", fmt(t.disputed_tax, ` ${u}`), `${fmt(t.disputed_tax_pct_pat, "%")} of PAT · ${fmt(t.disputed_tax_pct_nw, "%")} of NW`)}
+          ${isTickerMode ? "" : card("Deferred Tax (DTA / DTL)", `${fmt(t.deferred_tax_asset)} / ${fmt(t.deferred_tax_liab)}`, u)}
+        </div>
+
+        <div class="doc-label">Forensic Math Engine (Python Verified)</div>
+        <div class="metrics-grid">
+          ${card("Altman Z-Score", fmt(f.altman_z), f.altman_zone || "")}
+          ${card("Beneish M-Score", fmt(f.beneish_m), f.beneish_zone || "")}
+          ${card("Piotroski F-Score", f.piotroski_max ? `${f.piotroski_f} / ${f.piotroski_max}` : "N/A", "Financial strength")}
+          ${card("OCF / PAT", fmt(s.ocf_to_pat_pct, "%"), "Earnings quality")}
+        </div>
+
+        ${govHtml}
+
+        <div class="doc-label">DuPont 3-Step ROE, Working Capital & Valuation</div>
+        <div class="metrics-grid">
+          ${card("ROE / ROCE", `${fmt(d.roe_pct, "%")} / ${fmt(d.roce_pct, "%")}`, `Margin ${fmt(d.net_margin_pct, "%")}`)}
+          ${card("Cash Conv. Cycle", fmt(e.ccc_days, " d"), `DSO ${fmt(e.dso_days)} · DIO ${fmt(e.dio_days)} · DPO ${fmt(e.dpo_days)}`)}
+          ${card("WACC (Baseline)", fmt(v.wacc_pct, "%"), `EV/EBITDA: ${fmt(v.ev_ebitda, "x")}`)}
+          ${card("Free Cash Flow", fmt(v.fcf, ` ${u}`), `Yield: ${fmt(v.fcf_yield_pct, "%")}`)}
+        </div>
+
+        ${dcfHtml}
+        ${promiseHtml}
+        ${(reportData.comparison_highlights || []).length ? `<div class="doc-label">Multi-Year Comparison Highlights</div><ul class="highlights-list">${reportData.comparison_highlights.map(h => `<li>${h}</li>`).join("")}</ul>` : ""}
+        <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice.</p>
+      `;
+
+      renderCharts();
+      recalcDCF();
+    }
+
+    function showDiffView() {
+      clearActive();
+      document.getElementById("diffBtn").classList.add("active");
+      document.getElementById("docView").innerHTML = `
+        <div class="doc-kicker">Literal Sentence Comparison (Python difflib)</div>
+        <h2 class="doc-title">Redline Footnote Diff</h2>
+        <p class="doc-body">Select <strong>2 annual report PDFs</strong> (e.g., FY24 and FY25) using the button in the top right, then click below to highlight exact added (green) and removed (red) sentences.</p>
+        <button class="primary" onclick="runDiff()">Run Word-for-Word Diff</button>
+        <div id="diffResults" style="margin-top:18px;"></div>
+      `;
+    }
+
+    async function runDiff() {
+      const files = document.getElementById("pdfInput").files;
+      if (files.length < 2) return alert("Select 2 PDFs first (e.g., FY24 + FY25).");
+      const out = document.getElementById("diffResults");
+      out.innerHTML = `<p class="doc-body">Comparing ${files[0].name} vs. ${files[1].name}…</p>`;
+
+      const formData = new FormData();
+      formData.append("files", files[0]);
+      formData.append("files", files[1]);
+      try {
+        const res = await fetch(`${API_BASE}/diff`, { method: "POST", body: formData });
+        const data = await res.json();
+        if (!data.changes?.length) {
+          out.innerHTML = `<p class="doc-body">No major sentence changes detected in extracted key pages.</p>`;
+          return;
+        }
+        out.innerHTML = `
+          <div class="doc-label">${data.file_a} → ${data.file_b} (${data.changes.length} changes)</div>
+          ${data.changes.map(c => `<div class="diff-line diff-${c.type}"><strong>${c.type === "added" ? "+ ADDED" : "− REMOVED"}:</strong> ${c.text}</div>`).join("")}
+        `;
+      } catch {
+        out.innerHTML = `<p class="doc-body">Could not reach backend. Make sure uvicorn is running.</p>`;
+      }
+    }
+
+    function showMatrixView() {
+      clearActive();
+      document.getElementById("matrixBtn").classList.add("active");
+      document.getElementById("docView").innerHTML = `
+        <div class="doc-kicker">Multi-Company Comparison Grid</div>
+        <h2 class="doc-title">Peer Matrix Mode</h2>
+        <p class="doc-body">Select <strong>2 or more different company PDFs</strong> (e.g., Zomato, Swiggy), enter comma-separated questions below, and generate a side-by-side matrix.</p>
+        <input class="search-input" id="matrixQuestions" style="padding:9px 12px;margin-bottom:10px;" value="Revenue & Growth, Operating Margin, Effective Tax Rate, Key Risk" />
+        <button class="primary" onclick="runMatrix()">Generate Peer Matrix</button>
+        <div id="matrixResults" style="margin-top:18px;"></div>
+      `;
+    }
+
+    async function runMatrix() {
+      const files = document.getElementById("pdfInput").files;
+      if (!files.length) return alert("Select 1 or more PDFs first.");
+      const qs = document.getElementById("matrixQuestions").value;
+      const out = document.getElementById("matrixResults");
+      out.innerHTML = `<p class="doc-body">Building matrix across ${files.length} PDF(s)…</p>`;
+
+      const formData = new FormData();
+      for (const f of files) formData.append("files", f);
+      formData.append("questions", qs);
+
+      try {
+        const res = await fetch(`${API_BASE}/matrix`, { method: "POST", body: formData });
+        const data = await res.json();
+        const thead = `<tr><th>Company</th>${data.questions.map(q => `<th>${q}</th>`).join("")}</tr>`;
+        const tbody = data.rows.map(r => `<tr><td><strong>${r.company}</strong></td>${data.questions.map(q => `<td>${r.answers[q] || "N/A"}</td>`).join("")}</tr>`).join("");
+        out.innerHTML = `<table class="promise-table"><thead>${thead}</thead><tbody>${tbody}</tbody></table>`;
+      } catch {
+        out.innerHTML = `<p class="doc-body">Could not reach backend. Make sure uvicorn is running.</p>`;
+      }
+    }
+
+    function showCompareView() {
+      clearActive();
+      document.getElementById("compareBtn").classList.add("active");
+      document.getElementById("docView").innerHTML = `
+        <div class="doc-kicker">Instant Global Comparison (No PDFs Needed)</div>
+        <h2 class="doc-title">Compare Tickers Side-by-Side</h2>
+        <p class="doc-body">Enter 2 to 6 global stock tickers separated by commas (e.g., <code>TCS.NS, INFY.NS</code> or <code>AAPL, MSFT, GOOGL</code>).</p>
+        <input class="search-input" id="compareInput" style="padding:9px 12px;margin-bottom:10px;" value="TCS.NS, INFY.NS" onkeydown="if(event.key==='Enter') runTickerCompare()" />
+        <button class="primary" onclick="runTickerCompare()">Compare Now</button>
+        <div id="compareResults" style="margin-top:18px;overflow-x:auto;"></div>
+      `;
+    }
+
+    async function runTickerCompare() {
+      const syms = document.getElementById("compareInput").value.trim();
+      if (!syms) return;
+      const out = document.getElementById("compareResults");
+      out.innerHTML = `<p class="doc-body">Fetching live financials for ${syms}…</p>`;
+      try {
+        const res = await fetch(`${API_BASE}/compare-tickers?symbols=${encodeURIComponent(syms)}`);
+        const data = await res.json();
+        if (!data.rows?.length) { out.innerHTML = `<p class="doc-body">No results found.</p>`; return; }
+        out.innerHTML = `
+          <table class="promise-table">
+            <thead><tr>
+              <th>Ticker</th><th>Market Cap</th><th>P/E</th><th>ROE</th><th>ROCE</th>
+              <th>Net Margin</th><th>ETR</th><th>CCC</th><th>D/E</th><th>Altman Z</th><th>F-Score</th><th>FCF Yield</th>
+            </tr></thead>
+            <tbody>${data.rows.map(r => r.error
+              ? `<tr><td><strong>${r.symbol}</strong></td><td colspan="11">${r.error}</td></tr>`
+              : `<tr><td><strong>${r.symbol}</strong></td><td>${r.market_cap}</td><td>${r.pe}</td><td>${r.roe}</td><td>${r.roce}</td><td>${r.net_margin}</td><td>${r.etr}</td><td>${r.ccc}</td><td>${r.debt_eq}</td><td>${r.altman_z}</td><td>${r.piotroski}</td><td>${r.fcf_yield}</td></tr>`
+            ).join("")}</tbody>
+          </table>`;
+      } catch {
+        out.innerHTML = `<p class="doc-body">Could not reach backend. Make sure uvicorn is running.</p>`;
+      }
+    }
+
+    function renderCharts() {
+      charts.forEach(c => c.destroy());
+      charts = [];
+
+      const bars = reportData.financial_bars || {};
+      const barCtx = document.getElementById("barChart")?.getContext("2d");
+      if (barCtx && bars.labels?.length) {
+        charts.push(new Chart(barCtx, {
+          type: "bar",
+          data: { labels: bars.labels, datasets: [{ label: "Revenue", data: bars.revenue || [], backgroundColor: "#0f172a" }, { label: "Net Profit", data: bars.profit || [], backgroundColor: "#991b1b" }] },
+          options: { responsive: true, plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true } } }
+        }));
+      }
+
+      const mix = reportData.revenue_mix || {};
+      const pieCtx = document.getElementById("pieChart")?.getContext("2d");
+      if (pieCtx && mix.labels?.length) {
+        charts.push(new Chart(pieCtx, {
+          type: "doughnut",
+          data: { labels: mix.labels, datasets: [{ data: mix.values || [], backgroundColor: ["#0f172a", "#991b1b", "#92400e", "#1e40af", "#6b6862"] }] },
+          options: { responsive: true, plugins: { legend: { position: "bottom" } } }
+        }));
+      }
+
+      const cb = reportData.math_engine?.cash_bridge || {};
+      const cbCtx = document.getElementById("bridgeChart")?.getContext("2d");
+      if (cbCtx) {
+        charts.push(new Chart(cbCtx, {
+          type: "bar",
+          data: { labels: ["EBITDA", "OCF", "Capex", "FCF"], datasets: [{ label: "Cash Flow", data: [cb.ebitda || 0, cb.ocf || 0, cb.capex || 0, cb.fcf || 0], backgroundColor: ["#0f172a", "#1e40af", "#991b1b", "#166534"] }] },
+          options: { responsive: true, plugins: { legend: { display: false } } }
+        }));
+      }
+
+      const dw = reportData.math_engine?.debt_wall || {};
+      const dwCtx = document.getElementById("debtChart")?.getContext("2d");
+      if (dwCtx) {
+        charts.push(new Chart(dwCtx, {
+          type: "bar",
+          data: { labels: ["< 1 Year", "1–3 Years", "> 3 Years"], datasets: [{ label: "Debt Due", data: [dw.lt_1y || 0, dw.y1_3 || 0, dw.gt_3y || 0], backgroundColor: ["#991b1b", "#92400e", "#0f172a"] }] },
+          options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+        }));
+      }
+    }
+
+    function exportExcel() {
+      const m = reportData.math_engine || {};
+      const rows = [];
+      Object.entries(m).forEach(([section, obj]) => {
+        if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+          Object.entries(obj).forEach(([k, v]) => { if (typeof v !== "object") rows.push({ Section: section, Metric: k, Value: v }); });
+        }
+      });
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Math & Tax");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reportData.red_flags || []), "Red Flags");
+      XLSX.writeFile(wb, `${(reportData.company_name || "Redline").replace(/\s+/g, "_")}_Audit.xlsx`);
+    }
+
+    function selectFlag(index) {
+      clearActive();
+      document.getElementById(`flag-${index}`)?.classList.add("active");
+      const f = reportData.red_flags[index];
+      if (!f) return;
+
+      document.getElementById("docView").innerHTML = `
+        <div class="doc-kicker">${f.category} &nbsp;·&nbsp; Severity: ${f.severity} &nbsp;·&nbsp; Page ${f.page}</div>
+        <h2 class="doc-title">${f.title}</h2>
+        <hr class="doc-rule" />
+        <div class="doc-label">Analyst Assessment</div>
+        <p class="doc-body">${f.explanation}</p>
+        <div class="doc-label">Verbatim Filing Excerpt</div>
+        <div class="citation-box ${f.severity}">
+          <p class="citation-quote">“${f.quote}”</p>
+          <div class="citation-foot">Source: Uploaded Filing &nbsp;·&nbsp; Page ${f.page} &nbsp;·&nbsp; <a href="#" onclick="jumpToPdfPage(${f.page}); return false;">Jump to Page in Split PDF →</a></div>
+        </div>
+        <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice.</p>
+      `;
+    }
+
+    async function analyze() {
+      const files = document.getElementById("pdfInput").files;
+      if (!files.length) return alert("Select one or more PDF files first.");
+      document.getElementById("statusText").textContent = "Scanning…";
+      document.getElementById("sidebarTitle").textContent = `Analyzing ${files.length} PDF(s)`;
+
+      const formData = new FormData();
+      for (const file of files) formData.append("files", file);
+
+      try {
+        const res = await fetch(`${API_BASE}/analyze`, { method: "POST", body: formData });
+        reportData = await res.json();
+        document.getElementById("sidebarTitle").textContent = `${(reportData.red_flags || []).length} Flag(s) Found`;
+        document.getElementById("statusText").textContent = "Done";
+        renderSidebar();
+        showOverview();
+      } catch (err) {
+        document.getElementById("statusText").textContent = "Error";
+        console.error(err);
+      }
+    }
+
+    async function askFiling() {
+      const input = document.getElementById("chatInput");
+      const q = input.value.trim();
+      if (!q) return;
+      const box = document.getElementById("chatResponse");
+      box.style.display = "block";
+      box.textContent = "Searching filing excerpts…";
+      try {
+        const res = await fetch(`${API_BASE}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
+        const data = await res.json();
+        box.textContent = data.answer;
+        input.value = "";
+      } catch {
+        box.textContent = "Could not reach backend. Make sure uvicorn is running.";
+      }
+    }
+
+    function handleSuggest(val) {
+      clearTimeout(suggestTimer);
+      const box = document.getElementById("suggestBox");
+      if (!val || val.trim().length < 1) { box.style.display = "none"; return; }
+      suggestTimer = setTimeout(async () => {
+        try {
+          const res = await fetch(`${API_BASE}/suggest?q=${encodeURIComponent(val.trim())}`);
+          const data = await res.json();
+          if (!data.results?.length) { box.style.display = "none"; return; }
+          box.innerHTML = data.results.map(r => `
+            <div onclick="pickCompany('${r.symbol}')" style="padding:8px 10px;border-bottom:1px solid var(--border);cursor:pointer;font-size:12px;">
+              <strong>${r.symbol}</strong> — ${r.name} <span style="color:var(--muted);font-size:10px;">(${r.exchange})</span>
+            </div>`).join("");
+          box.style.display = "block";
+        } catch { box.style.display = "none"; }
+      }, 180);
+    }
+
+    function pickCompany(symbol) {
+      document.getElementById("tickerInput").value = symbol;
+      document.getElementById("suggestBox").style.display = "none";
+      searchCompany(symbol);
+    }
+
+    function setYears(y) {
+      const n = parseInt(y, 10);
+      if (!n || n < 1) return;
+      selectedYears = n;
+      const q = document.getElementById("tickerInput").value.trim() || currentSymbol;
+      if (q) searchCompany(q);
+    }
+
+    async function searchCompany(overrideQuery) {
+      const q = (overrideQuery || document.getElementById("tickerInput").value).trim();
+      if (!q) return alert("Enter a company name or ticker like TCS, Toyota, LVMH, or Apple.");
+      document.getElementById("statusText").textContent = "Fetching…";
+      document.getElementById("sidebarTitle").textContent = q;
+      const box = document.getElementById("suggestBox");
+      if (box) box.style.display = "none";
+
+      try {
+        const res = await fetch(`${API_BASE}/company-search?query=${encodeURIComponent(q)}&years_limit=${selectedYears}`);
+        const data = await res.json();
+        if (data.error) {
+          document.getElementById("statusText").textContent = "Not found";
+          return alert(data.error);
+        }
+        reportData = data;
+        document.getElementById("sidebarTitle").textContent = data.company_name;
+        document.getElementById("statusText").textContent = "Auto-Fetched";
+        renderSidebar();
+        showOverview();
+        if (data.symbol) {
+          startLivePrice(data.symbol);
+          loadStockHistory("max");
+        }
+      } catch (err) {
+        document.getElementById("statusText").textContent = "Error";
+        console.error(err);
+      }
+    }
+
+    async function startLivePrice(symbol) {
+      currentSymbol = symbol;
+      if (livePriceTimer) clearInterval(livePriceTimer);
+      await updateLivePrice();
+      livePriceTimer = setInterval(updateLivePrice, 15000);
+    }
+
+    async function updateLivePrice() {
+      if (!currentSymbol) return;
+      const banner = document.getElementById("livePriceBanner");
+      try {
+        const res = await fetch(`${API_BASE}/live-price?symbol=${encodeURIComponent(currentSymbol)}`);
+        const data = await res.json();
+        if (data.error || !banner) return;
+        banner.style.display = "flex";
+        document.getElementById("livePriceVal").textContent = `${data.price} ${data.currency}`;
+        const chgEl = document.getElementById("livePriceChg");
+        const up = data.change >= 0;
+        chgEl.style.color = up ? "var(--ok)" : "var(--high)";
+        chgEl.textContent = `${up ? "▲ +" : "▼ "}${data.change} (${up ? "+" : ""}${data.change_pct}%)`;
+      } catch {}
+    }
+
+    async function loadStockHistory(period = "max") {
+      if (!currentSymbol) return;
+      const cardEl = document.getElementById("stockHistoryCard");
+      if (cardEl) cardEl.style.display = "block";
+      try {
+        const res = await fetch(`${API_BASE}/stock-history?symbol=${encodeURIComponent(currentSymbol)}&period=${period}`);
+        const data = await res.json();
+        if (!data.labels?.length) return;
+        const lbl = document.getElementById("stockSinceLabel");
+        if (lbl && data.first_date) lbl.textContent = `(Since ${data.first_date})`;
+
+        if (stockChartInstance) stockChartInstance.destroy();
+        const ctx = document.getElementById("stockChart")?.getContext("2d");
+        if (ctx) {
+          stockChartInstance = new Chart(ctx, {
+            type: "line",
+            data: {
+              labels: data.labels,
+              datasets: [{
+                label: `${currentSymbol} Close`,
+                data: data.prices,
+                borderColor: "#0f172a",
+                borderWidth: 1.8,
+                pointRadius: 0,
+                fill: false,
+                tension: 0.1
+              }]
+            },
+            options: {
+              responsive: true,
+              plugins: { legend: { display: false } },
+              scales: { x: { ticks: { maxTicksLimit: 8 } } }
+            }
+          });
+        }
+      } catch {}
+    }
+
+    function isWatched(sym) { return watchlist.includes(sym); }
+
+    function toggleWatchlist(sym) {
+      if (!sym) return;
+      watchlist = isWatched(sym) ? watchlist.filter(s => s !== sym) : [...watchlist, sym];
+      localStorage.setItem("redline_watchlist", JSON.stringify(watchlist));
+      renderWatchlist();
+      showOverview();
+    }
+
+    function renderWatchlist() {
+      const box = document.getElementById("watchlistBox");
+      const list = document.getElementById("watchlistItems");
+      if (!box || !list) return;
+      if (!watchlist.length) { box.style.display = "none"; return; }
+      box.style.display = "block";
+      list.innerHTML = watchlist.map(s => `<span class="chip" onclick="pickCompany('${s}')">${s}</span>`).join("");
+    }
+
+    function recalcDCF() {
+      const out = document.getElementById("dcfOutput");
+      const fcf = reportData.math_engine?.valuation?.fcf;
+      if (!out || !fcf || fcf <= 0) return;
+
+      const g = parseFloat(document.getElementById("dcfGrowth").value) / 100;
+      const r = parseFloat(document.getElementById("dcfWacc").value) / 100;
+      const tg = parseFloat(document.getElementById("dcfTerm").value) / 100;
+
+      document.getElementById("dcfGrowthLbl").textContent = `${Math.round(g * 100)}%`;
+      document.getElementById("dcfWaccLbl").textContent = `${(r * 100).toFixed(1)}%`;
+      document.getElementById("dcfTermLbl").textContent = `${(tg * 100).toFixed(1)}%`;
+
+      if (r <= tg) {
+        out.innerHTML = `<span style="color:var(--high);">WACC must be higher than Terminal Growth Rate.</span>`;
+        return;
+      }
+
+      let pvSum = 0;
+      let proj = fcf;
+      for (let yr = 1; yr <= 5; yr++) {
+        proj = proj * (1 + g);
+        pvSum += proj / Math.pow(1 + r, yr);
+      }
+      const tv = (proj * (1 + tg)) / (r - tg);
+      const pvTv = tv / Math.pow(1 + r, 5);
+      const totalEv = pvSum + pvTv;
+      const unit = reportData.financial_bars?.unit || "₹ Cr";
+
+      const shares = reportData.shares_outstanding;
+      const divisor = unit.includes("₹") ? 1e7 : 1e6;
+      const perShare = shares ? ((totalEv * divisor) / shares).toFixed(2) : null;
+
+      out.innerHTML = `
+        <div><strong>Estimated Intrinsic EV:</strong> ${totalEv.toFixed(1)} ${unit}</div>
+        <div>${perShare ? `<strong>Implied Fair Value:</strong> ${perShare} / share` : ""}</div>
+      `;
+    }
+
+    renderWatchlist();
+    renderSidebar();
+    showOverview();
+  </script>
+</body>
+</html>

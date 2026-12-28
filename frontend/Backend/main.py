@@ -1,0 +1,604 @@
+import difflib
+import json
+import math
+import os
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from finance_math import compute_all_finance_math
+from google import genai
+from google.genai import types
+from parser import extract_key_pages
+from pydantic import BaseModel
+import yfinance as yf
+
+load_dotenv()
+
+app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+
+LAST_FILING_CONTEXT = {"text": ""}
+
+SYSTEM_PROMPT = """
+You are a senior equity research and forensic financial analyst.
+Analyze the provided annual report / earnings call excerpts.
+Extract raw numeric values in a single consistent unit (prefer INR Crore) inside "raw_financials" so our Python engine can run exact Altman Z-Score, Beneish M-Score, Piotroski F-Score, Tax Forensics, DuPont, CCC, WACC, Governance, and Debt Maturity formulas.
+Also extract Operational KPIs (non-financial unit economics like store count, orders, ARPU, capacity utilization) and Management Tone & Evasion metrics.
+NEVER invent a number—use null if not explicitly present in the excerpts.
+
+Return ONLY valid JSON with this exact structure:
+{
+  "company_name": "Company Name",
+  "fiscal_period": "e.g., FY24 - FY25",
+  "summary": "3-sentence executive overview covering business model, financial health, and key trend.",
+  "raw_financials": {
+    "unit": "₹ Cr",
+    "current": {
+      "revenue": null, "cogs": null, "gross_profit": null, "pbt": null, "ebit": null, "ebitda": null,
+      "net_profit": null, "operating_cash_flow": null, "capex": null, "interest_expense": null,
+      "tax_expense": null, "cash_tax_paid": null, "deferred_tax_asset": null, "deferred_tax_liab": null,
+      "disputed_tax": null, "effective_tax_rate": null,
+      "total_assets": null, "current_assets": null, "current_liabilities": null,
+      "cash": null, "receivables": null, "inventory": null, "payables": null, "ppe": null,
+      "depreciation": null, "sga": null, "total_equity": null, "retained_earnings": null,
+      "total_debt": null, "long_term_debt": null, "total_liabilities": null, "market_cap": null,
+      "contingent_liabilities": null, "related_party_txns": null,
+      "audit_fee": null, "non_audit_fee": null, "ceo_remuneration": null,
+      "promoter_pledge_pct": null, "debt_due_lt_1y": null, "debt_due_1_3y": null, "debt_due_gt_3y": null
+    },
+    "prior": {
+      "revenue": null, "cogs": null, "gross_profit": null, "net_profit": null,
+      "total_assets": null, "current_assets": null, "current_liabilities": null,
+      "receivables": null, "ppe": null, "depreciation": null, "sga": null,
+      "total_debt": null, "long_term_debt": null, "promoter_pledge_pct": null
+    }
+  },
+  "operational_kpis": [
+    {"label": "e.g., Store Count / Active Users", "value": "1,240", "note": "+12% YoY"}
+  ],
+  "management_tone": {
+    "score": 68,
+    "label": "Confident / Neutral / Defensive",
+    "hedge_words": ["headwinds", "cautious", "deferred"],
+    "summary": "Brief 1-sentence assessment of management candor and tone."
+  },
+  "shareholding": {
+    "labels": ["Promoters", "FII", "DII", "Public"],
+    "values": [0, 0, 0, 0]
+  },
+  "key_metrics": [
+    {"label": "Revenue", "value": "₹X Cr", "change": "+X% YoY"}
+  ],
+  "financial_bars": {
+    "labels": ["FY23", "FY24", "FY25"],
+    "revenue": [100, 140, 185],
+    "profit": [10, 18, 25],
+    "unit": "₹ Cr"
+  },
+  "revenue_mix": {
+    "labels": ["Segment A", "Segment B"],
+    "values": [60, 40],
+    "title": "Revenue Mix (%)"
+  },
+  "comparison_highlights": ["Bullet comparing performance across years."],
+  "promise_tracker": [
+    {"topic": "Margin Target", "promise": "Guided 13%", "reality": "Delivered 13.5%", "status": "Met"}
+  ],
+  "red_flags": [
+    {
+      "severity": "High",
+      "category": "Auditor Remark",
+      "title": "Short 4-7 word headline",
+      "explanation": "Clear 2-sentence explanation.",
+      "quote": "Exact short verbatim quote",
+      "page": 118
+    }
+  ]
+}
+"""
+
+
+class ChatRequest(BaseModel):
+  question: str
+
+
+def _clean_val(val):
+  if val is None:
+    return None
+  try:
+    f = float(val)
+    return None if (math.isnan(f) or math.isinf(f)) else round(f, 2)
+  except (TypeError, ValueError):
+    return None
+
+
+@app.get("/")
+def health_check():
+  return {"status": "ok"}
+
+
+@app.get("/suggest")
+def suggest_companies(q: str):
+  """Live autocomplete suggestions as the user types."""
+  if not q or len(q.strip()) < 1:
+    return {"results": []}
+  try:
+    quotes = yf.Search(q.strip(), max_results=6).quotes or []
+    results = []
+    for item in quotes:
+      sym = item.get("symbol")
+      name = item.get("longname") or item.get("shortname") or sym
+      exch = item.get("exchDisp") or item.get("exchange") or ""
+      if sym:
+        results.append({"symbol": sym, "name": name, "exchange": exch})
+    return {"results": results}
+  except Exception:
+    return {"results": []}
+
+
+@app.get("/live-price")
+def get_live_price(symbol: str):
+  """Returns the latest live/intraday stock price and daily change."""
+  try:
+    t = yf.Ticker(symbol.strip().upper())
+    fi = t.fast_info
+    price = fi.last_price
+    prev_close = fi.previous_close
+    currency = fi.currency or "USD"
+    if price is None:
+      return {"error": "Price unavailable"}
+    change = (price - prev_close) if prev_close else 0
+    pct = (change / prev_close * 100) if prev_close else 0
+    return {
+        "symbol": symbol.strip().upper(),
+        "price": round(float(price), 2),
+        "change": round(float(change), 2),
+        "change_pct": round(float(pct), 2),
+        "currency": currency,
+    }
+  except Exception:
+    return {"error": "Could not fetch live price"}
+
+
+@app.get("/stock-history")
+def get_stock_history(symbol: str, period: str = "max"):
+  """
+  Returns historical closing prices from listing/IPO (period='max')
+  or any range: '1mo', '6mo', '1y', '2y', '3y', '5y', '10y', 'max'.
+  """
+  allowed = {"1mo", "6mo", "1y", "2y", "3y", "5y", "10y", "max"}
+  p = period.lower() if period.lower() in allowed else "max"
+  try:
+    t = yf.Ticker(symbol.strip().upper())
+    hist = t.history(period=p)
+    if hist is None or hist.empty:
+      return {"labels": [], "prices": [], "first_date": None}
+
+    step = max(1, len(hist) // 180)
+    sampled = hist.iloc[::step]
+    labels = [d.strftime("%Y-%m-%d") for d in sampled.index]
+    prices = [round(float(v), 2) for v in sampled["Close"]]
+    return {
+        "symbol": symbol.strip().upper(),
+        "period": p,
+        "first_date": hist.index[0].strftime("%Y-%m-%d"),
+        "latest_date": hist.index[-1].strftime("%Y-%m-%d"),
+        "labels": labels,
+        "prices": prices,
+    }
+  except Exception:
+    return {"labels": [], "prices": [], "first_date": None}
+
+
+@app.get("/company-search")
+def company_search(query: str, years_limit: int = 5):
+  """Search any public company worldwide and extract full multi-year financials."""
+  raw_q = query.strip()
+  candidates = [raw_q.upper()]
+
+  try:
+    search_results = yf.Search(raw_q, max_results=5).quotes or []
+    for item in search_results:
+      sym = item.get("symbol")
+      if sym and sym not in candidates:
+        candidates.append(sym)
+  except Exception:
+    pass
+
+  if "." not in raw_q:
+    for suffix in (".NS", ".BO"):
+      c = f"{raw_q.upper()}{suffix}"
+      if c not in candidates:
+        candidates.append(c)
+
+  ticker = None
+  info = {}
+  chosen = raw_q.upper()
+  for cand in candidates:
+    try:
+      t = yf.Ticker(cand)
+      i = t.info or {}
+      if i.get("regularMarketPrice") is not None or not t.financials.empty:
+        ticker, info, chosen = t, i, cand
+        break
+    except Exception:
+      continue
+
+  if ticker is None:
+    return {
+        "error": (
+            f"Could not find financial data for '{query}'. "
+            "Try an exact ticker like TCS.NS, RELIANCE.NS, AAPL, or CSCO."
+        )
+    }
+
+  fin = ticker.financials
+  bs = ticker.balance_sheet
+  cf = ticker.cashflow
+
+  years = []
+  if fin is not None and not fin.empty:
+    years = [str(col.year) for col in sorted(fin.columns)][-years_limit:]
+
+  def get_series(df, row_names):
+    if df is None or df.empty:
+      return [None] * len(years)
+    sorted_cols = sorted(df.columns)[-years_limit:]
+    for name in row_names:
+      if name in df.index:
+        return [_clean_val(df.loc[name, col]) for col in sorted_cols]
+    return [None] * len(years)
+
+  currency = info.get("currency", "INR")
+  divisor = 1e7 if currency == "INR" else 1e6
+  unit = "₹ Cr" if currency == "INR" else f"{currency} M"
+
+  def scale(arr):
+    return [round(x / divisor, 2) if x is not None else None for x in arr]
+
+  def last(arr, idx=-1):
+    if not arr or abs(idx) > len(arr):
+      return None
+    return arr[idx]
+
+  # Income Statement
+  s_rev = scale(get_series(fin, ["Total Revenue", "Operating Revenue"]))
+  s_cogs = scale(get_series(fin, ["Cost Of Revenue", "Reconciled Cost Of Revenue"]))
+  s_gp = scale(get_series(fin, ["Gross Profit"]))
+  s_sga = scale(get_series(fin, ["Selling General And Administration", "Selling General Administrative"]))
+  s_ebit = scale(get_series(fin, ["EBIT", "Operating Income"]))
+  s_ebitda = scale(get_series(fin, ["EBITDA", "Normalized EBITDA"]))
+  s_pbt = scale(get_series(fin, ["Pretax Income"]))
+  s_tax = scale(get_series(fin, ["Tax Provision"]))
+  s_pat = scale(get_series(fin, ["Net Income", "Net Income Common Stockholders"]))
+  s_int = scale(get_series(fin, ["Interest Expense", "Interest Expense Non Operating"]))
+  s_depr = scale(get_series(fin, ["Reconciled Depreciation", "Depreciation And Amortization In Income Statement"]))
+
+  # Balance Sheet
+  s_assets = scale(get_series(bs, ["Total Assets"]))
+  s_ca = scale(get_series(bs, ["Current Assets", "Total Current Assets"]))
+  s_cl = scale(get_series(bs, ["Current Liabilities", "Total Current Liabilities"]))
+  s_cash = scale(get_series(bs, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"]))
+  s_recv = scale(get_series(bs, ["Accounts Receivable", "Receivables"]))
+  s_inv = scale(get_series(bs, ["Inventory"]))
+  s_pay = scale(get_series(bs, ["Accounts Payable", "Payables"]))
+  s_ppe = scale(get_series(bs, ["Net PPE", "Gross PPE"]))
+  s_eq = scale(get_series(bs, ["Stockholders Equity", "Total Equity Gross Minority Interest"]))
+  s_ret = scale(get_series(bs, ["Retained Earnings"]))
+  s_debt = scale(get_series(bs, ["Total Debt"]))
+  s_lt_debt = scale(get_series(bs, ["Long Term Debt"]))
+  s_liab = scale(get_series(bs, ["Total Liabilities Net Minority Interest"]))
+
+  # Cash Flow Statement
+  s_ocf = scale(get_series(cf, ["Operating Cash Flow", "Total Cash From Operating Activities"]))
+  s_capex = scale(get_series(cf, ["Capital Expenditure"]))
+  s_cash_tax = scale(get_series(cf, ["Taxes Paid", "Income Tax Paid Supplemental Data"]))
+  s_depr_cf = scale(get_series(cf, ["Depreciation And Amortization", "Depreciation"]))
+
+  latest_rev = last(s_rev)
+  latest_pat = last(s_pat)
+  latest_tax = last(s_tax)
+  latest_debt = last(s_debt)
+  latest_depr = last(s_depr) if last(s_depr) is not None else last(s_depr_cf)
+  prior_depr = last(s_depr, -2) if last(s_depr, -2) is not None else last(s_depr_cf, -2)
+
+  raw_financials = {
+      "unit": unit,
+      "current": {
+          "revenue": latest_rev,
+          "cogs": last(s_cogs),
+          "gross_profit": last(s_gp),
+          "sga": last(s_sga),
+          "ebit": last(s_ebit),
+          "ebitda": last(s_ebitda),
+          "pbt": last(s_pbt),
+          "tax_expense": latest_tax,
+          "cash_tax_paid": abs(last(s_cash_tax)) if last(s_cash_tax) is not None else None,
+          "net_profit": latest_pat,
+          "interest_expense": abs(last(s_int)) if last(s_int) is not None else None,
+          "depreciation": abs(latest_depr) if latest_depr is not None else None,
+          "operating_cash_flow": last(s_ocf),
+          "capex": abs(last(s_capex)) if last(s_capex) is not None else 0,
+          "total_assets": last(s_assets),
+          "current_assets": last(s_ca),
+          "current_liabilities": last(s_cl),
+          "cash": last(s_cash) or 0,
+          "receivables": last(s_recv),
+          "inventory": last(s_inv),
+          "payables": last(s_pay),
+          "ppe": last(s_ppe),
+          "total_equity": last(s_eq),
+          "retained_earnings": last(s_ret),
+          "total_debt": latest_debt or 0,
+          "long_term_debt": last(s_lt_debt) or (latest_debt or 0),
+          "total_liabilities": last(s_liab),
+          "market_cap": (
+              round(info["marketCap"] / divisor, 2)
+              if info.get("marketCap")
+              else None
+          ),
+      },
+      "prior": {
+          "revenue": last(s_rev, -2),
+          "cogs": last(s_cogs, -2),
+          "gross_profit": last(s_gp, -2),
+          "sga": last(s_sga, -2),
+          "net_profit": last(s_pat, -2),
+          "depreciation": abs(prior_depr) if prior_depr is not None else None,
+          "total_assets": last(s_assets, -2),
+          "current_assets": last(s_ca, -2),
+          "current_liabilities": last(s_cl, -2),
+          "receivables": last(s_recv, -2),
+          "ppe": last(s_ppe, -2),
+          "total_debt": last(s_debt, -2) or 0,
+          "long_term_debt": last(s_lt_debt, -2) or (last(s_debt, -2) or 0),
+      },
+  }
+
+  return {
+      "source": "ticker",
+      "shares_outstanding": info.get("sharesOutstanding"),
+      "symbol": chosen,
+      "company_name": f"{info.get('longName', chosen)} ({chosen})",
+      "fiscal_period": f"FY{years[0]} – FY{years[-1]}" if years else "Latest Available",
+      "summary": info.get(
+          "longBusinessSummary",
+          "Auto-fetched financial overview across available fiscal years.",
+      ),
+      "operational_kpis": [
+          {"label": "Sector", "value": info.get("sector", "N/A"), "note": info.get("industry", "")},
+          {"label": "Market Cap", "value": f"{round(info['marketCap'] / divisor, 2)} {unit}" if info.get("marketCap") else "N/A", "note": f"Price: {info.get('regularMarketPrice', 'N/A')} {currency}"},
+          {"label": "Trailing P/E", "value": _clean_val(info.get("trailingPE")) or "N/A", "note": f"Forward P/E: {_clean_val(info.get('forwardPE')) or 'N/A'}"},
+          {"label": "Dividend Yield", "value": f"{round(info.get('dividendYield', 0) * 100, 2)}%" if info.get("dividendYield") else "N/A", "note": f"Beta: {_clean_val(info.get('beta')) or 'N/A'}"},
+      ],
+      "management_tone": {
+          "score": 50,
+          "label": "N/A (Auto-Fetch)",
+          "hedge_words": [],
+          "summary": "Upload an annual report PDF or earnings call transcript to score management tone.",
+      },
+      "key_metrics": [
+          {"label": f"Revenue ({years[-1] if years else 'Latest'})", "value": f"{latest_rev} {unit}" if latest_rev is not None else "N/A", "change": ""},
+          {"label": f"Net Profit ({years[-1] if years else 'Latest'})", "value": f"{latest_pat} {unit}" if latest_pat is not None else "N/A", "change": ""},
+          {"label": f"Tax Expense ({years[-1] if years else 'Latest'})", "value": f"{latest_tax} {unit}" if latest_tax is not None else "N/A", "change": ""},
+          {"label": f"Debt ({years[-1] if years else 'Latest'})", "value": f"{latest_debt} {unit}" if latest_debt is not None else "N/A", "change": ""},
+      ],
+      "financial_bars": {
+          "labels": [f"FY{y}" for y in years],
+          "revenue": s_rev,
+          "profit": s_pat,
+          "unit": unit,
+      },
+      "revenue_mix": {
+          "labels": ["Net Profit", "Tax Expense", "Other Costs"],
+          "values": [
+              max(0, latest_pat or 0),
+              max(0, latest_tax or 0),
+              max(0, (latest_rev or 0) - (latest_pat or 0) - (latest_tax or 0)),
+          ],
+          "title": f"Revenue Split ({unit})",
+      },
+      "comparison_highlights": [
+          f"Auto-fetched {len(years)} fiscal years of P&L, Balance Sheet, and Cash Flow statements for {chosen}.",
+          "Note: Disputed Tax, Audit Fees, CEO Remuneration, and Promoter Pledge are only available inside official Annual Report PDFs.",
+      ],
+      "promise_tracker": [],
+      "red_flags": [],
+      "math_engine": compute_all_finance_math(raw_financials),
+  }
+
+
+@app.get("/compare-tickers")
+def compare_tickers(symbols: str):
+  """Compare 2+ global tickers side-by-side without uploading PDFs (e.g. TCS.NS,INFY.NS)."""
+  raw_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+  if not raw_list:
+    return {"error": "Provide at least 1 comma-separated ticker (e.g., AAPL, MSFT)."}
+
+  rows = []
+  for sym in raw_list[:6]:
+    try:
+      data = company_search(sym, years_limit=3)
+      if data.get("error"):
+        rows.append({"symbol": sym, "error": data["error"]})
+        continue
+      m = data.get("math_engine", {})
+      f = m.get("forensic", {})
+      d = m.get("dupont", {})
+      e = m.get("efficiency", {})
+      t = m.get("tax", {})
+      s = m.get("solvency", {})
+      v = m.get("valuation", {})
+      kpis = {x["label"]: x["value"] for x in data.get("operational_kpis", [])}
+      rows.append({
+          "symbol": data.get("symbol", sym),
+          "name": data.get("company_name", sym),
+          "market_cap": kpis.get("Market Cap", "N/A"),
+          "pe": kpis.get("Trailing P/E", "N/A"),
+          "roe": f"{d['roe_pct']}%" if d.get("roe_pct") is not None else "N/A",
+          "roce": f"{d['roce_pct']}%" if d.get("roce_pct") is not None else "N/A",
+          "net_margin": f"{d['net_margin_pct']}%" if d.get("net_margin_pct") is not None else "N/A",
+          "etr": f"{t['effective_tax_rate_pct']}%" if t.get("effective_tax_rate_pct") is not None else "N/A",
+          "ccc": f"{e['ccc_days']} d" if e.get("ccc_days") is not None else "N/A",
+          "debt_eq": s.get("debt_to_equity") if s.get("debt_to_equity") is not None else "N/A",
+          "altman_z": f.get("altman_z") if f.get("altman_z") is not None else "N/A",
+          "piotroski": f"{f['piotroski_f']}/{f['piotroski_max']}" if f.get("piotroski_max") else "N/A",
+          "fcf_yield": f"{v['fcf_yield_pct']}%" if v.get("fcf_yield_pct") is not None else "N/A",
+      })
+    except Exception:
+      rows.append({"symbol": sym, "error": "Failed to fetch data"})
+
+  return {"rows": rows}
+
+
+@app.post("/analyze")
+async def analyze_pdfs(files: list[UploadFile] = File(...)):
+  combined_text = []
+
+  for f in files:
+    pdf_bytes = await f.read()
+    extracted = extract_key_pages(pdf_bytes, max_pages=25)
+    if extracted:
+      combined_text.append(f"=== FILE: {f.filename} ===\n{extracted}")
+
+  if not combined_text:
+    LAST_FILING_CONTEXT["text"] = ""
+    return {
+        "company_name": "Unknown",
+        "summary": "No readable text could be extracted (PDF may be scanned).",
+        "operational_kpis": [],
+        "management_tone": {
+            "score": 50,
+            "label": "Unknown",
+            "hedge_words": [],
+            "summary": "",
+        },
+        "key_metrics": [],
+        "financial_bars": {"labels": [], "revenue": [], "profit": [], "unit": "₹ Cr"},
+        "revenue_mix": {"labels": [], "values": [], "title": "Breakdown"},
+        "comparison_highlights": [],
+        "promise_tracker": [],
+        "red_flags": [],
+        "math_engine": compute_all_finance_math({}),
+    }
+
+  full_prompt = "\n\n".join(combined_text)
+  LAST_FILING_CONTEXT["text"] = full_prompt
+
+  response = client.models.generate_content(
+      model="gemini-3.5-flash-lite",
+      contents=[SYSTEM_PROMPT, full_prompt],
+      config=types.GenerateContentConfig(
+          response_mime_type="application/json",
+          temperature=0.1,
+      ),
+  )
+
+  data = json.loads(response.text)
+  raw_fin = data.get("raw_financials", {})
+  data["math_engine"] = compute_all_finance_math(raw_fin)
+  return data
+
+
+@app.post("/diff")
+async def redline_diff(files: list[UploadFile] = File(...)):
+  """Literal sentence-level redline diff between 2 uploaded PDFs."""
+  if len(files) < 2:
+    return {
+        "changes": [],
+        "note": "Select exactly 2 PDFs (e.g., FY24 and FY25) to run Redline Diff.",
+    }
+
+  bytes_a = await files[0].read()
+  bytes_b = await files[1].read()
+  text_a = extract_key_pages(bytes_a, max_pages=15)
+  text_b = extract_key_pages(bytes_b, max_pages=15)
+
+  lines_a = [ln.strip() for ln in text_a.splitlines() if len(ln.strip()) > 35]
+  lines_b = [ln.strip() for ln in text_b.splitlines() if len(ln.strip()) > 35]
+
+  matcher = difflib.SequenceMatcher(None, lines_a, lines_b)
+  changes = []
+  for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    if tag == "equal":
+      continue
+    if tag in ("delete", "replace"):
+      for ln in lines_a[i1:i2][:4]:
+        changes.append({"type": "removed", "text": ln})
+    if tag in ("insert", "replace"):
+      for ln in lines_b[j1:j2][:4]:
+        changes.append({"type": "added", "text": ln})
+    if len(changes) >= 40:
+      break
+
+  return {
+      "file_a": files[0].filename,
+      "file_b": files[1].filename,
+      "changes": changes[:40],
+  }
+
+
+@app.post("/matrix")
+async def peer_matrix(
+    files: list[UploadFile] = File(...),
+    questions: str = Form("Revenue growth, Operating margin, Key risk"),
+):
+  """Compare 2+ different companies across custom questions in a matrix table."""
+  q_list = [q.strip() for q in questions.split(",") if q.strip()]
+  if not q_list:
+    q_list = ["Revenue & Growth", "Profitability / Margins", "Key Risk"]
+
+  rows = []
+  for f in files:
+    pdf_bytes = await f.read()
+    excerpt = extract_key_pages(pdf_bytes, max_pages=18)
+    prompt = f"""
+Answer each question below concisely (max 15 words per answer) using ONLY the filing excerpt for {f.filename}.
+Return ONLY a valid JSON object mapping each exact question string to its concise answer.
+Questions: {json.dumps(q_list)}
+
+EXCERPT:
+{excerpt[:20000]}
+"""
+    res = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=[prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.1,
+        ),
+    )
+    answers = json.loads(res.text)
+    rows.append({"company": f.filename.replace(".pdf", ""), "answers": answers})
+
+  return {"questions": q_list, "rows": rows}
+
+
+@app.post("/chat")
+async def chat_with_filing(req: ChatRequest):
+  if not LAST_FILING_CONTEXT["text"]:
+    return {"answer": "Upload and analyze at least one PDF first."}
+
+  chat_prompt = f"""
+You are a senior equity research analyst. Answer strictly from the excerpts below. Cite page numbers when possible.
+
+FILING EXCERPTS:
+{LAST_FILING_CONTEXT["text"][:30000]}
+
+USER QUESTION:
+{req.question}
+"""
+  response = client.models.generate_content(
+      model="gemini-3.5-flash-lite",
+      contents=[chat_prompt],
+      config=types.GenerateContentConfig(temperature=0.2),
+  )
+  return {"answer": response.text}
