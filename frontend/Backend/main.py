@@ -120,9 +120,40 @@ def _clean_val(val):
     return None
   try:
     f = float(val)
-    return None if (math.isnan(f) or math.isinf(f)) else round(f, 2)
+    return None if (math.isnan(f) or math.isinf(f)) else round(f, 4)
   except (TypeError, ValueError):
     return None
+
+
+def _statutory_tax_for_symbol(symbol: str, currency: str) -> tuple[float, str]:
+  sym = (symbol or "").upper()
+  if sym.endswith(".NS") or sym.endswith(".BO") or currency == "INR":
+    return 25.17, "India (25.17% incl. surcharge/cess)"
+  if sym.endswith(".TO") or sym.endswith(".V") or currency == "CAD":
+    return 26.5, "Canada Federal/Provincial (~26.5%)"
+  if sym.endswith(".L") or currency == "GBP":
+    return 25.0, "UK Statutory (25.0%)"
+  if sym.endswith(".T") or currency == "JPY":
+    return 30.62, "Japan Effective Statutory (~30.6%)"
+  return 21.0, "US Federal Baseline (21.0%)"
+
+
+def _format_unit_val(val, unit: str):
+  if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
+    return "N/A"
+  num = float(val)
+  is_inr = "₹" in unit
+  locale = "en-IN" if is_inr else "en-US"
+  abs_num = abs(num)
+  if abs_num < 10:
+    txt = f"{num:,.2f}"
+  elif abs_num < 100:
+    txt = f"{num:,.1f}"
+  else:
+    txt = f"{num:,.0f}"
+  if is_inr:
+    return f"₹{txt} Cr"
+  return f"{txt} {unit}"
 
 
 @app.get("/")
@@ -298,8 +329,11 @@ def company_search(query: str, years_limit: int = 5):
   cf = ticker.cashflow
 
   years = []
+  fy_end_date = None
   if fin is not None and not fin.empty:
-    years = [str(col.year) for col in sorted(fin.columns)][-years_limit:]
+    sorted_cols = sorted(fin.columns)[-years_limit:]
+    years = [str(col.year) for col in sorted_cols]
+    fy_end_date = sorted_cols[-1].strftime("%Y-%m-%d")
 
   def get_series(df, row_names):
     if df is None or df.empty:
@@ -310,12 +344,22 @@ def company_search(query: str, years_limit: int = 5):
         return [_clean_val(df.loc[name, col]) for col in sorted_cols]
     return [None] * len(years)
 
-  currency = info.get("currency", "INR")
+  currency = info.get("currency")
+  try:
+    fi = ticker.fast_info
+    if getattr(fi, "currency", None):
+      currency = fi.currency
+  except Exception:
+    pass
+  if not currency:
+    currency = "INR" if (chosen.endswith(".NS") or chosen.endswith(".BO")) else "USD"
+
   divisor = 1e7 if currency == "INR" else 1e6
   unit = "₹ Cr" if currency == "INR" else f"{currency} M"
+  statutory_tax_pct, tax_jurisdiction = _statutory_tax_for_symbol(chosen, currency)
 
   def scale(arr):
-    return [round(x / divisor, 2) if x is not None else None for x in arr]
+    return [round(x / divisor, 4) if x is not None else None for x in arr]
 
   def last(arr, idx=-1):
     if not arr or abs(idx) > len(arr):
@@ -360,6 +404,8 @@ def company_search(query: str, years_limit: int = 5):
   latest_pat = last(s_pat)
   latest_pbt = last(s_pbt)
   latest_tax = last(s_tax)
+  latest_ebitda = last(s_ebitda)
+  latest_ocf = last(s_ocf)
   latest_debt = last(s_debt) or 0
   latest_cash = last(s_cash) or 0
   latest_depr = last(s_depr) if last(s_depr) is not None else last(s_depr_cf)
@@ -374,8 +420,6 @@ def company_search(query: str, years_limit: int = 5):
       live_price = fi.last_price
     if shares_out is None:
       shares_out = getattr(fi, "shares", None)
-    if getattr(fi, "currency", None):
-      currency = fi.currency
   except Exception:
     pass
 
@@ -387,7 +431,7 @@ def company_search(query: str, years_limit: int = 5):
   if not raw_mcap and live_price and shares_out:
     raw_mcap = float(live_price) * float(shares_out)
 
-  mcap_scaled = round(raw_mcap / divisor, 2) if raw_mcap else None
+  mcap_scaled = round(raw_mcap / divisor, 4) if raw_mcap else None
   trailing_pe = _clean_val(get_meta("trailingPE"))
   if trailing_pe is None and mcap_scaled and latest_pat and latest_pat > 0:
     trailing_pe = round(mcap_scaled / latest_pat, 2)
@@ -419,20 +463,21 @@ def company_search(query: str, years_limit: int = 5):
 
   raw_financials = {
       "unit": unit,
+      "statutory_tax_rate_pct": statutory_tax_pct,
       "current": {
           "revenue": latest_rev,
           "cogs": last(s_cogs),
           "gross_profit": last(s_gp),
           "sga": last(s_sga),
           "ebit": last(s_ebit),
-          "ebitda": last(s_ebitda),
+          "ebitda": latest_ebitda,
           "pbt": latest_pbt,
           "tax_expense": latest_tax,
           "cash_tax_paid": abs(last(s_cash_tax)) if last(s_cash_tax) is not None else None,
           "net_profit": latest_pat,
           "interest_expense": abs(last(s_int)) if last(s_int) is not None else None,
           "depreciation": abs(latest_depr) if latest_depr is not None else None,
-          "operating_cash_flow": last(s_ocf),
+          "operating_cash_flow": latest_ocf,
           "capex": abs(last(s_capex)) if last(s_capex) is not None else 0,
           "total_assets": last(s_assets),
           "current_assets": last(s_ca),
@@ -466,14 +511,39 @@ def company_search(query: str, years_limit: int = 5):
       },
   }
 
+  math_out = compute_all_finance_math(raw_financials)
+  if isinstance(math_out, dict) and isinstance(math_out.get("tax"), dict):
+    math_out["tax"]["statutory_tax_rate_pct"] = statutory_tax_pct
+    if latest_pbt and latest_tax is not None and latest_pbt != 0:
+      etr = (latest_tax / latest_pbt) * 100
+      math_out["tax"]["effective_tax_rate_pct"] = round(etr, 2)
+      math_out["tax"]["etr_gap_bps"] = round((etr - statutory_tax_pct) * 100, 0)
+
+  ev_est = (mcap_scaled or 0) + latest_debt - latest_cash
+  ocf_to_pat = round((latest_ocf / latest_pat) * 100, 1) if (latest_ocf is not None and latest_pat) else None
+
+  now_ist = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
+
   return {
       "source": "ticker",
+      "currency": currency,
       "data_provider": "Yahoo Finance (yfinance)",
-      "fetched_at_ist": datetime.now(IST).strftime("%d %b %Y, %H:%M IST"),
+      "tax_jurisdiction": tax_jurisdiction,
+      "fetched_at_ist": now_ist,
+      "fx_timestamp_ist": now_ist,
+      "fy_end_date": fy_end_date or "N/A",
       "basis": f"Consolidated · {unit}",
       "shares_outstanding": shares_out,
       "cash_latest": latest_cash,
       "debt_latest": latest_debt,
+      "raw_denominators": {
+          "ev": round(ev_est, 2) if mcap_scaled else None,
+          "ebitda": latest_ebitda,
+          "pat": latest_pat,
+          "ocf": latest_ocf,
+          "ocf_to_pat_pct": ocf_to_pat,
+          "shares_unit": round(shares_out / divisor, 2) if shares_out else None,
+      },
       "symbol": chosen,
       "company_name": display_name,
       "fiscal_period": f"FY{years[0]} – FY{years[-1]}" if years else "Latest Available",
@@ -484,10 +554,10 @@ def company_search(query: str, years_limit: int = 5):
           "Auto-fetched financial overview across available fiscal years.",
       ),
       "operational_kpis": [
-          {"label": "Sector", "value": sector_val, "note": industry_val or "Not in API feed"},
-          {"label": "Market Cap", "value": f"{mcap_scaled:,.0f} {unit}" if mcap_scaled else "N/A", "note": f"Price: {round(float(live_price), 2) if live_price else 'N/A'} {currency}"},
-          {"label": "Trailing P/E", "value": trailing_pe if trailing_pe is not None else "N/A", "note": f"Forward P/E: {fwd_pe_val if fwd_pe_val is not None else 'N/A'}"},
-          {"label": "Dividend Yield", "value": f"{round(float(div_yield_raw) * 100, 2)}%" if div_yield_raw else "N/A", "note": f"Beta: {beta_val if beta_val is not None else 'N/A'}"},
+          {"label": "Sector", "value": sector_val, "note": industry_val or "Not reported in feed"},
+          {"label": "Market Cap", "value": _format_unit_val(mcap_scaled, unit), "note": f"Price: {round(float(live_price), 2) if live_price else 'N/A'} {currency}"},
+          {"label": "Trailing P/E", "value": round(float(trailing_pe), 2) if trailing_pe is not None else "N/A", "note": f"Forward P/E: {round(float(fwd_pe_val), 2) if fwd_pe_val is not None else 'Not reported in feed'}"},
+          {"label": "Dividend Yield", "value": f"{round(float(div_yield_raw) * 100, 2)}%" if div_yield_raw else "Not reported in feed", "note": f"Beta: {round(float(beta_val), 2) if beta_val is not None else 'Not reported in feed'}"},
       ],
       "management_tone": {
           "score": 50,
@@ -496,10 +566,10 @@ def company_search(query: str, years_limit: int = 5):
           "summary": "Upload an annual report PDF or earnings call transcript to score management tone.",
       },
       "key_metrics": [
-          {"label": f"Revenue ({years[-1] if years else 'Latest'})", "value": f"{latest_rev:,.0f} {unit}" if latest_rev is not None else "N/A", "change": ""},
-          {"label": f"Net Profit ({years[-1] if years else 'Latest'})", "value": f"{latest_pat:,.0f} {unit}" if latest_pat is not None else "N/A", "change": ""},
-          {"label": f"Tax Expense ({years[-1] if years else 'Latest'})", "value": f"{latest_tax:,.0f} {unit}" if latest_tax is not None else "N/A", "change": ""},
-          {"label": f"Debt ({years[-1] if years else 'Latest'})", "value": f"{latest_debt:,.0f} {unit}" if latest_debt is not None else "N/A", "change": ""},
+          {"label": f"Revenue ({years[-1] if years else 'Latest'})", "value": _format_unit_val(latest_rev, unit), "change": ""},
+          {"label": f"Net Profit ({years[-1] if years else 'Latest'})", "value": _format_unit_val(latest_pat, unit), "change": ""},
+          {"label": f"Tax Expense ({years[-1] if years else 'Latest'})", "value": _format_unit_val(latest_tax, unit), "change": ""},
+          {"label": f"Debt ({years[-1] if years else 'Latest'})", "value": _format_unit_val(latest_debt, unit), "change": ""},
       ],
       "financial_bars": {
           "labels": [f"FY{y}" for y in years],
@@ -510,19 +580,19 @@ def company_search(query: str, years_limit: int = 5):
       "revenue_mix": {
           "labels": ["Net Profit", "Tax Expense", "Other Costs"],
           "values": [
-              max(0, latest_pat or 0),
-              max(0, latest_tax or 0),
-              max(0, (latest_rev or 0) - (latest_pat or 0) - (latest_tax or 0)),
+              max(0.0, float(latest_pat or 0)),
+              max(0.0, float(latest_tax or 0)),
+              max(0.0, float((latest_rev or 0) - (latest_pat or 0) - (latest_tax or 0))),
           ],
           "title": f"Revenue Split ({unit})",
       },
       "comparison_highlights": [
-          f"Auto-fetched {len(years)} fiscal years of P&L, Balance Sheet, and Cash Flow statements for {chosen}.",
-          "Note: Disputed Tax, Audit Fees, CEO Remuneration, and Promoter Pledge are only available inside official Annual Report PDFs.",
+          f"Auto-fetched {len(years)} fiscal years of P&L, Balance Sheet, and Cash Flow statements for {chosen} ({unit}).",
+          "Note: Disputed Tax, Audit Fees, CEO Remuneration, Promoter Pledge, and Debt Maturity buckets (<1Y / 1-3Y / >3Y) are only available inside official Annual Report PDFs.",
       ],
       "promise_tracker": [],
       "red_flags": [],
-      "math_engine": compute_all_finance_math(raw_financials),
+      "math_engine": math_out,
   }
 
 
