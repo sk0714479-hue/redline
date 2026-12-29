@@ -824,17 +824,110 @@
 
     function exportExcel() {
       if (!reportData) return alert("Search a ticker or run a PDF audit first.");
+      const u = reportData.financial_bars?.unit || (reportData.currency ? `${reportData.currency} M` : "₹ Cr");
+      const badge = reportData.audit_badge || (reportData.source === "ticker" ? "Yahoo Finance (yfinance) · Unaudited API" : "Filing-Verified (PDF Audit)");
+      const ticker = reportData.symbol || reportData.company_name || "N/A";
+
+      const coverRows = [
+        { Field: "Entity", Value: reportData.company_name || ticker },
+        { Field: "Ticker", Value: ticker },
+        { Field: "Audit Status", Value: badge },
+        { Field: "Fiscal Period", Value: reportData.fiscal_period || "N/A" },
+        { Field: "FY-End Date", Value: reportData.fy_end_date || "N/A" },
+        { Field: "Unit / Basis", Value: reportData.basis || u },
+        { Field: "Fetched (IST)", Value: reportData.fetched_at_ist || "N/A" },
+        { Field: "Coverage Warning", Value: reportData.coverage_warning || "None" },
+        { Field: "Summary", Value: reportData.summary || "" }
+      ];
+
+      const labelMap = {
+        altman_z: "Altman Z-Score",
+        altman_zone: "Altman Zone",
+        beneish_m: "Beneish M-Score",
+        beneish_zone: "Beneish Zone",
+        piotroski_f: "Piotroski Score",
+        piotroski_max: "Piotroski Max",
+        cash_conversion_trap: "Cash Conversion Trap",
+        tax_expense: "Tax Expense (P&L)",
+        effective_tax_rate_pct: "Effective Tax Rate (%)",
+        statutory_tax_rate_pct: "Statutory Tax Rate (%)",
+        etr_gap_bps: "ETR vs Statutory (bps)",
+        net_margin_pct: "Net Margin (%)",
+        asset_turnover: "Asset Turnover (x)",
+        equity_multiplier: "Equity Multiplier (x)",
+        roe_pct: "ROE (%)",
+        roce_pct: "ROCE (%)",
+        dso_days: "DSO (Days)",
+        dio_days: "DIO (Days)",
+        dpo_days: "DPO (Days)",
+        ccc_days: "Cash Conversion Cycle (Days)",
+        current_ratio: "Current Ratio (x)",
+        quick_ratio: "Quick Ratio (x)",
+        debt_to_equity: "Debt / Equity (x)",
+        debt_to_ebitda: "Debt / EBITDA (x)",
+        interest_coverage: "Interest Coverage (x)",
+        ocf_to_pat_pct: "OCF / PAT (%)",
+        fcf: "Free Cash Flow",
+        rev_growth_pct: "Revenue Growth (%)",
+        pat_growth_pct: "PAT Growth (%)",
+        wacc_pct: "WACC (%)",
+        ev_ebitda: "EV / EBITDA (x)",
+        fcf_yield_pct: "FCF Yield (%)",
+        ebitda: "EBITDA",
+        ocf: "Operating Cash Flow",
+        capex: "Capex"
+      };
+
       const m = reportData.math_engine || {};
-      const rows = [];
+      const metricRows = [];
       Object.entries(m).forEach(([section, obj]) => {
         if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-          Object.entries(obj).forEach(([k, v]) => { if (typeof v !== "object") rows.push({ Section: section, Metric: k, Value: v }); });
+          Object.entries(obj).forEach(([k, v]) => {
+            if (typeof v === "object") return;
+            let val = v;
+            if (section === "cash_bridge" && k === "capex" && v === false) val = "Not reported";
+            if (typeof val === "boolean") val = val ? "Yes" : "No";
+            metricRows.push({
+              Category: section.replace(/_/g, " ").toUpperCase(),
+              Metric: labelMap[k] || k,
+              Value: val ?? "N/A",
+              Unit: (k.includes("pct") || k.includes("bps") || k.includes("days") || k.includes("ratio") || k.includes("zone") || k.includes("trap") || k.includes("piotroski") || k.includes("z") || k.includes("m")) ? "" : u
+            });
+          });
         }
       });
+
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Math & Tax");
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(reportData.red_flags || []), "Red Flags");
-      XLSX.writeFile(wb, `${(reportData.company_name || "Redline").replace(/\s+/g, "_")}_Audit.xlsx`);
+      const wsCover = XLSX.utils.json_to_sheet(coverRows);
+      wsCover["!cols"] = [{ wch: 22 }, { wch: 72 }];
+      XLSX.utils.book_append_sheet(wb, wsCover, "Cover & Summary");
+
+      if (reportData.financial_table?.length) {
+        const wsFin = XLSX.utils.json_to_sheet(reportData.financial_table.map(r => ({
+          Year: r.year,
+          Revenue: r.revenue ?? "Not reported",
+          EBITDA: r.ebitda ?? "Not reported",
+          "Net Profit": r.pat ?? "Not reported",
+          OCF: r.ocf ?? "Not reported",
+          Debt: r.debt ?? "Not reported",
+          Unit: u
+        })));
+        wsFin["!cols"] = [{ wch: 10 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 12 }];
+        XLSX.utils.book_append_sheet(wb, wsFin, "Financials");
+      }
+
+      const wsMetrics = XLSX.utils.json_to_sheet(metricRows);
+      wsMetrics["!cols"] = [{ wch: 18 }, { wch: 30 }, { wch: 26 }, { wch: 12 }];
+      XLSX.utils.book_append_sheet(wb, wsMetrics, "Ratios & Forensics");
+
+      const redFlags = (reportData.red_flags || []).length
+        ? reportData.red_flags
+        : [{ Status: "Pending PDF", Note: "No Annual Report PDF audited yet. Upload a PDF and click Run Audit to populate Red Flags." }];
+      const wsFlags = XLSX.utils.json_to_sheet(redFlags);
+      wsFlags["!cols"] = [{ wch: 16 }, { wch: 68 }];
+      XLSX.utils.book_append_sheet(wb, wsFlags, "Red Flags");
+
+      XLSX.writeFile(wb, `${ticker.replace(/\s+/g, "_")}_Redline_Pack.xlsx`);
     }
 
     function selectFlag(index) {
