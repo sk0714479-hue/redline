@@ -105,7 +105,7 @@
 
     .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
     .chart-card { background: var(--surface); border: 1px solid var(--border); padding: 14px; }
-    .chart-card canvas { max-height: 220px; }
+    .chart-card canvas { max-height: 240px; }
     .chart-empty { font-size: 11.5px; color: var(--muted); padding: 28px 0; text-align: center; }
 
     .math-alert { background: var(--high-bg); border: 1px solid #fecaca; color: var(--high); padding: 10px 14px; font-size: 12.5px; margin-bottom: 14px; }
@@ -242,6 +242,7 @@
     let stockChartMode = "line";
     let lastStockPeriod = "max";
     let lastStockData = null;
+    let stockZoomRange = null;
     let watchlist = JSON.parse(localStorage.getItem("redline_watchlist") || "[]");
     let reportData = null;
 
@@ -270,6 +271,7 @@
     function clearCompany() {
       currentSymbol = null;
       lastStockData = null;
+      stockZoomRange = null;
       if (livePriceTimer) { clearInterval(livePriceTimer); livePriceTimer = null; }
       if (liveChartTimer) { clearInterval(liveChartTimer); liveChartTimer = null; }
       if (stockChartInstance) { stockChartInstance.destroy(); stockChartInstance = null; }
@@ -486,6 +488,10 @@
               <span style="width:1px;height:14px;background:var(--border);margin:0 2px;"></span>
               <span class="chip active" id="modeLineBtn" onclick="setChartMode('line')">Line</span>
               <span class="chip" id="modeCandleBtn" onclick="setChartMode('candle')">Candles</span>
+              <span style="width:1px;height:14px;background:var(--border);margin:0 2px;"></span>
+              <span class="chip" onclick="zoomStockChart(0.65)" title="Zoom in">Zoom +</span>
+              <span class="chip" onclick="zoomStockChart(1.4)" title="Zoom out">Zoom −</span>
+              <span class="chip" onclick="resetStockZoom()" title="Reset zoom">Reset</span>
             </div>
           </div>
           <canvas id="stockChart" style="max-height:240px;cursor:crosshair;"></canvas>
@@ -555,6 +561,23 @@
       stockChartMode = mode;
       document.getElementById("modeLineBtn")?.classList.toggle("active", mode === "line");
       document.getElementById("modeCandleBtn")?.classList.toggle("active", mode === "candle");
+      if (lastStockData) drawStockChart(lastStockData);
+    }
+
+    function zoomStockChart(factor) {
+      if (!lastStockData?.labels?.length) return;
+      const total = lastStockData.labels.length;
+      const [start, end] = stockZoomRange || [0, total - 1];
+      const currentSpan = Math.max(8, end - start + 1);
+      const nextSpan = Math.min(total, Math.max(8, Math.round(currentSpan * factor)));
+      const center = Math.round((start + end) / 2);
+      const nextStart = Math.max(0, Math.min(total - nextSpan, center - Math.floor(nextSpan / 2)));
+      stockZoomRange = [nextStart, nextStart + nextSpan - 1];
+      drawStockChart(lastStockData);
+    }
+
+    function resetStockZoom() {
+      stockZoomRange = null;
       if (lastStockData) drawStockChart(lastStockData);
     }
 
@@ -867,6 +890,7 @@
           return alert(data.error);
         }
         reportData = data;
+        stockZoomRange = null;
         document.getElementById("clearCompanyBtn").style.display = "inline-block";
         document.getElementById("sidebarTitle").textContent = data.company_name;
         document.getElementById("statusText").textContent = "Auto-Fetched";
@@ -909,6 +933,7 @@
     async function loadStockHistory(period = "max", el = null) {
       if (!currentSymbol) return;
       lastStockPeriod = period;
+      stockZoomRange = null;
       const cardEl = document.getElementById("stockHistoryCard");
       if (cardEl) cardEl.style.display = "block";
 
@@ -933,47 +958,117 @@
       } catch {}
     }
 
+    function bindChartDragZoom(canvas, totalLen) {
+      if (!canvas || totalLen < 10) return;
+      let dragStartIdx = null;
+      let dragCurrentIdx = null;
+
+      const getIndexFromEvent = (evt) => {
+        const rect = canvas.getBoundingClientRect();
+        const area = stockChartInstance?.chartArea;
+        if (!area) return null;
+        const x = evt.clientX - rect.left;
+        const ratio = Math.max(0, Math.min(1, (x - area.left) / Math.max(1, area.right - area.left)));
+        return Math.round(ratio * (totalLen - 1));
+      };
+
+      canvas.onmousedown = (evt) => {
+        dragStartIdx = getIndexFromEvent(evt);
+        dragCurrentIdx = dragStartIdx;
+      };
+      canvas.onmousemove = (evt) => {
+        if (dragStartIdx === null) return;
+        dragCurrentIdx = getIndexFromEvent(evt);
+      };
+      const finishDrag = () => {
+        if (dragStartIdx !== null && dragCurrentIdx !== null) {
+          const a = Math.min(dragStartIdx, dragCurrentIdx);
+          const b = Math.max(dragStartIdx, dragCurrentIdx);
+          if (b - a >= 6) {
+            stockZoomRange = [a, b];
+            if (lastStockData) drawStockChart(lastStockData);
+          }
+        }
+        dragStartIdx = null;
+        dragCurrentIdx = null;
+      };
+      canvas.onmouseup = finishDrag;
+      canvas.onmouseleave = finishDrag;
+    }
+
     function drawStockChart(data) {
       if (stockChartInstance) stockChartInstance.destroy();
-      const ctx = document.getElementById("stockChart")?.getContext("2d");
-      if (!ctx) return;
+      const canvas = document.getElementById("stockChart");
+      const ctx = canvas?.getContext("2d");
+      if (!ctx || !data.labels?.length) return;
 
-      const isCandle = stockChartMode === "candle" && data.ohlc?.length;
-      const datasets = isCandle
-        ? [
-            {
-              label: "High / Low Wick",
-              type: "bar",
-              data: data.ohlc.map(x => [x.l, x.h]),
-              backgroundColor: data.ohlc.map(x => x.c >= x.o ? "#166534" : "#991b1b"),
-              barPercentage: 0.18,
-              categoryPercentage: 0.9,
-              grouped: false
-            },
-            {
-              label: `${currentSymbol} OHLC`,
-              type: "bar",
-              data: data.ohlc.map(x => [Math.min(x.o, x.c), Math.max(x.o, x.c)]),
-              backgroundColor: data.ohlc.map(x => x.c >= x.o ? "#166534" : "#991b1b"),
-              barPercentage: 0.72,
-              categoryPercentage: 0.9,
-              grouped: false
-            }
-          ]
-        : [{
+      const [start, end] = stockZoomRange || [0, data.labels.length - 1];
+      const labels = data.labels.slice(start, end + 1);
+      const prices = (data.prices || []).slice(start, end + 1);
+      const ohlc = (data.ohlc || []).slice(start, end + 1);
+
+      const hasOhlc = ohlc.length === labels.length && ohlc.some(x => x && x.h > 0);
+      const isCandle = stockChartMode === "candle" && hasOhlc;
+
+      const vals = isCandle
+        ? ohlc.flatMap(x => [x.l, x.h]).filter(n => typeof n === "number" && !isNaN(n))
+        : prices.filter(n => typeof n === "number" && !isNaN(n));
+      const minVal = vals.length ? Math.min(...vals) : 0;
+      const maxVal = vals.length ? Math.max(...vals) : 1;
+      const pad = Math.max((maxVal - minVal) * 0.06, 1);
+
+      const candlePlugin = {
+        id: "redlineCandles",
+        afterDatasetsDraw(chart) {
+          if (!isCandle) return;
+          const { ctx: c, chartArea, scales } = chart;
+          if (!chartArea || !scales.x || !scales.y) return;
+          const count = ohlc.length;
+          const step = (chartArea.right - chartArea.left) / Math.max(1, count);
+          const bodyW = Math.max(2, Math.min(12, step * 0.62));
+
+          c.save();
+          ohlc.forEach((bar, i) => {
+            const x = scales.x.getPixelForValue(i);
+            const yO = scales.y.getPixelForValue(bar.o);
+            const yC = scales.y.getPixelForValue(bar.c);
+            const yH = scales.y.getPixelForValue(bar.h);
+            const yL = scales.y.getPixelForValue(bar.l);
+            const up = bar.c >= bar.o;
+            const color = up ? "#166534" : "#991b1b";
+
+            c.strokeStyle = color;
+            c.lineWidth = 1.2;
+            c.beginPath();
+            c.moveTo(x, yH);
+            c.lineTo(x, yL);
+            c.stroke();
+
+            c.fillStyle = color;
+            const top = Math.min(yO, yC);
+            const height = Math.max(2, Math.abs(yC - yO));
+            c.fillRect(x - bodyW / 2, top, bodyW, height);
+          });
+          c.restore();
+        }
+      };
+
+      stockChartInstance = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [{
             label: `${currentSymbol} Close`,
-            data: data.prices,
-            borderColor: "#0f172a",
-            borderWidth: 1.8,
+            data: prices,
+            borderColor: isCandle ? "rgba(15,23,42,0.18)" : "#0f172a",
+            borderWidth: isCandle ? 0.8 : 1.8,
             pointRadius: 0,
             pointHoverRadius: 4,
             fill: false,
             tension: 0.1
-          }];
-
-      stockChartInstance = new Chart(ctx, {
-        type: isCandle ? "bar" : "line",
-        data: { labels: data.labels, datasets },
+          }]
+        },
+        plugins: [candlePlugin],
         options: {
           responsive: true,
           interaction: { mode: "index", intersect: false },
@@ -987,19 +1082,23 @@
                 title: (items) => items[0]?.label || "",
                 label: (item) => {
                   const i = item.dataIndex;
-                  if (isCandle) {
-                    if (item.datasetIndex !== 1) return null;
-                    const x = data.ohlc[i];
+                  if (isCandle && ohlc[i]) {
+                    const x = ohlc[i];
                     return `O: ₹${x.o}  H: ₹${x.h}  L: ₹${x.l}  C: ₹${x.c}`;
                   }
-                  return `Price: ₹${data.prices[i]}`;
+                  return `Price: ₹${prices[i]}`;
                 }
               }
             }
           },
-          scales: { x: { ticks: { maxTicksLimit: 8 } } }
+          scales: {
+            x: { ticks: { maxTicksLimit: 8 } },
+            y: { min: minVal - pad, max: maxVal + pad }
+          }
         }
       });
+
+      bindChartDragZoom(canvas, data.labels.length);
     }
 
     function isWatched(sym) { return watchlist.includes(sym); }
