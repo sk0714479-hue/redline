@@ -142,6 +142,20 @@
     .chat-row { display: flex; gap: 8px; }
     .chat-input { flex: 1; padding: 7px 11px; font-size: 12.5px; border: 1px solid var(--border); border-radius: 4px; outline: none; }
 
+    @media screen and (max-width: 760px) {
+      body { height: auto; min-height: 100vh; overflow: auto; }
+      main { display: block; overflow: visible; }
+      aside { border-right: none; border-bottom: 1px solid var(--border); }
+      .flag-list { max-height: 220px; }
+      .workspace, .split-area { display: block; overflow: visible; }
+      section.viewer { padding: 16px 12px; }
+      .pdf-pane { width: 100%; height: 70vh; border-left: none; }
+      .charts-grid { grid-template-columns: 1fr; }
+      .chart-card { min-width: 0; overflow-x: auto; }
+      .chart-card > div[style*="repeat(3,1fr)"] { grid-template-columns: 1fr !important; }
+      .promise-table { display: block; overflow-x: auto; }
+    }
+
     @media print {
       header, aside, .chat-bar, .pdf-pane { display: none !important; }
       body, main, .workspace, .split-area, section.viewer { height: auto; overflow: visible; display: block; padding: 0; }
@@ -247,6 +261,17 @@
     let stockZoomRange = null;
     let watchlist = JSON.parse(localStorage.getItem("redline_watchlist") || "[]");
     let reportData = null;
+
+    // Random id so the server keeps each visitor's PDF separate.
+    const SESSION_ID = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+
+    // Make outside text safe to place inside HTML.
+    const esc = (x) => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const escDeep = (x) => typeof x === "string" ? esc(x)
+      : Array.isArray(x) ? x.map(escDeep)
+      : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, escDeep(v)]))
+      : x;
+    const safeSym = (x) => String(x ?? "").replace(/[^A-Za-z0-9.&^=_-]/g, "");
 
     function tickIstClock() {
       const el = document.getElementById("liveIstClock");
@@ -382,11 +407,12 @@
         const matchQ = !q || (flag.title + " " + flag.category + " " + flag.explanation).toLowerCase().includes(q);
         const matchF = activeFilter === "All" || flag.severity === activeFilter || (flag.category || "").toLowerCase().includes(activeFilter.toLowerCase());
         if (!matchQ || !matchF) return "";
+        const safe = escDeep(flag);
         return `
           <div class="flag-item" id="flag-${i}" onclick="selectFlag(${i})">
-            <div class="flag-meta"><span class="sev-tag sev-${flag.severity}">${flag.severity}</span><span>p. ${flag.page}</span></div>
-            <div class="flag-title">${flag.title}</div>
-            <div class="flag-cat">${flag.category}</div>
+            <div class="flag-meta"><span class="sev-tag sev-${safe.severity}">${safe.severity}</span><span>p. ${safe.page}</span></div>
+            <div class="flag-title">${safe.title}</div>
+            <div class="flag-cat">${safe.category}</div>
           </div>`;
       }).join("");
     }
@@ -413,21 +439,22 @@
         return;
       }
 
-      const m = reportData.math_engine || {};
+      const data = escDeep(reportData);
+      const m = data.math_engine || {};
       const f = m.forensic || {}, t = m.tax || {}, d = m.dupont || {}, e = m.efficiency || {}, s = m.solvency || {}, v = m.valuation || {}, g = m.governance || {};
-      const rd = reportData.raw_denominators || {};
-      const u = reportData.financial_bars?.unit || (reportData.currency ? `${reportData.currency} M` : "₹ Cr");
-      const tone = reportData.management_tone || {};
-      const isTickerMode = reportData.source === "ticker";
+      const rd = data.raw_denominators || {};
+      const u = data.financial_bars?.unit || (data.currency ? `${data.currency} M` : "₹ Cr");
+      const tone = data.management_tone || {};
+      const isTickerMode = data.source === "ticker";
 
       const trapBanner = f.cash_conversion_trap ? `<div class="math-alert"><strong>Cash Conversion Trap Detected:</strong> Operating cash flow is less than 70% of reported Net Profit—verify receivables and revenue recognition.</div>` : "";
-      const warnHtml = reportData.coverage_warning
-        ? `<div class="math-alert" style="background:var(--med-bg);border-color:#fde68a;color:var(--med);"><strong>Data Coverage Warning:</strong> ${reportData.coverage_warning}</div>`
+      const warnHtml = data.coverage_warning
+        ? `<div class="math-alert" style="background:var(--med-bg);border-color:#fde68a;color:var(--med);"><strong>Data Coverage Warning:</strong> ${data.coverage_warning}</div>`
         : "";
 
-      const kpisHtml = (reportData.operational_kpis || []).length ? `
+      const kpisHtml = (data.operational_kpis || []).length ? `
         <div class="doc-label">Operational KPIs & Unit Economics</div>
-        <div class="metrics-grid">${reportData.operational_kpis.map(k => card(k.label, k.value, k.note || "")).join("")}</div>` : "";
+        <div class="metrics-grid">${data.operational_kpis.map(k => card(k.label, k.value, k.note || "")).join("")}</div>` : "";
 
       const toneHtml = (!isTickerMode && tone.label) ? `
         <div class="doc-label">Management Tone & Candor Score</div>
@@ -467,13 +494,13 @@
           <div id="dcfOutput" style="padding-top:10px;border-top:1px solid var(--border);font-size:13px;"></div>
         </div>` : "";
 
-      const promises = reportData.promise_tracker || [];
+      const promises = data.promise_tracker || [];
       const promiseHtml = promises.length ? `
         <div class="doc-label">Management Promise Tracker</div>
         <table class="promise-table"><thead><tr><th>Topic</th><th>Promise</th><th>Reality</th><th>Status</th></tr></thead>
         <tbody>${promises.map(p => `<tr><td><strong>${p.topic}</strong></td><td>${p.promise}</td><td>${p.reality}</td><td><span class="status-badge status-${(p.status||"In").split(" ")[0]}">${p.status}</span></td></tr>`).join("")}</tbody></table>` : "";
 
-      const finTable = reportData.financial_table || [];
+      const finTable = data.financial_table || [];
       const finTableHtml = finTable.length ? `
         <div class="doc-label">Multi-Year Financial Summary (${u})</div>
         <div style="overflow-x:auto;">
@@ -490,31 +517,31 @@
           </table>
         </div>` : "";
 
-      const badgeLabel = reportData.audit_badge || (isTickerMode ? "Yahoo Finance (yfinance) · Unaudited API" : "Filing-Verified (PDF Audit)");
+      const badgeLabel = data.audit_badge || (isTickerMode ? "Yahoo Finance (yfinance) · Unaudited API" : "Filing-Verified (PDF Audit)");
       const kickerRisk = isTickerMode
         ? `Audit Risk: Pending PDF · ${badgeLabel}`
         : `Risk Score: ${computeRiskScore()}/100 · ${badgeLabel}`;
 
-      const taxSub = reportData.pbt_latest !== null && reportData.pbt_latest !== undefined
-        ? `ETR: ${fmt(t.effective_tax_rate_pct, "%")} (PBT: ${fmtNum(reportData.pbt_latest, u)})`
+      const taxSub = data.pbt_latest !== null && data.pbt_latest !== undefined
+        ? `ETR: ${fmt(t.effective_tax_rate_pct, "%")} (PBT: ${fmtNum(data.pbt_latest, u)})`
         : `ETR: ${fmt(t.effective_tax_rate_pct, "%")}`;
 
       const cashTaxSub = t.cash_tax_paid !== null && t.cash_tax_paid !== undefined
         ? `${fmt(t.cash_tax_vs_expense_pct, "%")} of P&L tax`
         : "Not reported in feed";
 
-      const metaStrip = `Ticker: ${reportData.symbol || "N/A"} · Source: ${badgeLabel} · FY-End: ${reportData.fy_end_date || "N/A"} · Basis: ${reportData.basis || u}${reportData.fetched_at_ist ? ` · FX/Fetch: ${reportData.fetched_at_ist}` : ""}`;
+      const metaStrip = `Ticker: ${data.symbol || "N/A"} · Source: ${badgeLabel} · FY-End: ${data.fy_end_date || "N/A"} · Basis: ${data.basis || u}${data.fetched_at_ist ? ` · FX/Fetch: ${data.fetched_at_ist}` : ""}`;
 
-      const denomLine = `EV Components: MCap ${fmtNum(rd.market_cap, u)} + Debt ${fmtNum(rd.debt, u)} - Cash ${fmtNum(rd.cash, u)} = EV ${fmtNum(rd.ev, u)} · EBITDA ${fmtNum(rd.ebitda, u)} · OCF ${fmtNum(rd.ocf, u)} / PAT ${fmtNum(rd.pat, u)} (${rd.ocf_to_pat_pct ?? "N/A"}%) · Jurisdiction: ${reportData.tax_jurisdiction || "N/A"}`;
+      const denomLine = `EV Components: MCap ${fmtNum(rd.market_cap, u)} + Debt ${fmtNum(rd.debt, u)} - Cash ${fmtNum(rd.cash, u)} = EV ${fmtNum(rd.ev, u)} · EBITDA ${fmtNum(rd.ebitda, u)} · OCF ${fmtNum(rd.ocf, u)} / PAT ${fmtNum(rd.pat, u)} (${rd.ocf_to_pat_pct ?? "N/A"}%) · Jurisdiction: ${data.tax_jurisdiction || "N/A"}`;
 
       document.getElementById("docView").innerHTML = `
-        <div class="doc-kicker">${reportData.fiscal_period || "Annual Report Analysis"} &nbsp;·&nbsp; ${kickerRisk}</div>
+        <div class="doc-kicker">${data.fiscal_period || "Annual Report Analysis"} &nbsp;·&nbsp; ${kickerRisk}</div>
         <div class="doc-meta-strip">${metaStrip}</div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-          <h2 class="doc-title" style="margin-bottom:0;">${reportData.company_name || "Company Overview"}</h2>
-          ${reportData.symbol ? `<button class="secondary" onclick="toggleWatchlist('${reportData.symbol}')">${isWatched(reportData.symbol) ? "★ Saved" : "☆ Save to Watchlist"}</button>` : ""}
+          <h2 class="doc-title" style="margin-bottom:0;">${data.company_name || "Company Overview"}</h2>
+          ${data.symbol ? `<button class="secondary" onclick="toggleWatchlist('${safeSym(data.symbol)}')">${isWatched(safeSym(data.symbol)) ? "★ Saved" : "☆ Save to Watchlist"}</button>` : ""}
         </div>
-        <p class="doc-body">${reportData.summary || ""}</p>
+        <p class="doc-body">${data.summary || ""}</p>
         ${warnHtml}
         ${trapBanner}
 
@@ -550,7 +577,7 @@
           <canvas id="stockChart" style="max-height:240px;cursor:crosshair;"></canvas>
         </div>
 
-        <div class="metrics-grid">${(reportData.key_metrics || []).map(x => card(x.label, x.value, x.change || "")).join("")}</div>
+        <div class="metrics-grid">${(data.key_metrics || []).map(x => card(x.label, x.value, x.change || "")).join("")}</div>
         ${kpisHtml}
         ${toneHtml}
 
@@ -568,7 +595,7 @@
             </div>
             <canvas id="barChart"></canvas>
           </div>
-          <div class="chart-card"><div class="doc-label">${reportData.revenue_mix?.title || "Revenue Mix (%)"}</div><canvas id="pieChart"></canvas></div>
+          <div class="chart-card"><div class="doc-label">${data.revenue_mix?.title || "Revenue Mix (%)"}</div><canvas id="pieChart"></canvas></div>
           <div class="chart-card"><div class="doc-label">Cash Flow Bridge (${u})</div><canvas id="bridgeChart"></canvas></div>
           <div class="chart-card"><div class="doc-label">Debt Maturity Wall (PDF Only)</div><canvas id="debtChart"></canvas></div>
         </div>
@@ -577,7 +604,7 @@
         <div class="metrics-grid">
           ${card("Tax Expense (P&L)", fmtNum(t.tax_expense, u), taxSub)}
           ${card("Cash Tax Paid", fmtNum(t.cash_tax_paid, u), cashTaxSub)}
-          ${card("ETR vs Statutory", fmt(t.etr_gap_bps, " bps"), `Base: ${fmt(t.statutory_tax_rate_pct, "%")} · ${reportData.tax_jurisdiction || ""}`)}
+          ${card("ETR vs Statutory", fmt(t.etr_gap_bps, " bps"), `Base: ${fmt(t.statutory_tax_rate_pct, "%")} · ${data.tax_jurisdiction || ""}`)}
           ${isTickerMode ? "" : card("Disputed Tax", fmtNum(t.disputed_tax, u), `${fmt(t.disputed_tax_pct_pat, "%")} of PAT · ${fmt(t.disputed_tax_pct_nw, "%")} of NW`)}
           ${isTickerMode ? "" : card("Deferred Tax (DTA / DTL)", `${fmt(t.deferred_tax_asset)} / ${fmt(t.deferred_tax_liab)}`, u)}
         </div>
@@ -604,7 +631,7 @@
         ${dcfHtml}
         ${promiseHtml}
         ${finTableHtml}
-        ${(reportData.comparison_highlights || []).length ? `<div class="doc-label">Multi-Year Comparison Highlights</div><ul class="highlights-list">${reportData.comparison_highlights.map(h => `<li>${h}</li>`).join("")}</ul>` : ""}
+        ${(data.comparison_highlights || []).length ? `<div class="doc-label">Multi-Year Comparison Highlights</div><ul class="highlights-list">${data.comparison_highlights.map(h => `<li>${h}</li>`).join("")}</ul>` : ""}
         <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice. Market data may be delayed by up to 15 minutes.</p>
       `;
 
@@ -654,21 +681,22 @@
       const files = document.getElementById("pdfInput").files;
       if (files.length < 2) return alert("Select 2 PDFs first (e.g., FY24 + FY25).");
       const out = document.getElementById("diffResults");
-      out.innerHTML = `<p class="doc-body">Comparing ${files[0].name} vs. ${files[1].name}…</p>`;
+      out.innerHTML = `<p class="doc-body">Comparing ${esc(files[0].name)} vs. ${esc(files[1].name)}…</p>`;
 
       const formData = new FormData();
       formData.append("files", files[0]);
       formData.append("files", files[1]);
       try {
         const res = await fetch(`${API_BASE}/diff`, { method: "POST", body: formData });
+        if (!res.ok) { out.innerHTML = `<p class="doc-body">Server error (${res.status}). Please try again.</p>`; return; }
         const data = await res.json();
         if (!data.changes?.length) {
           out.innerHTML = `<p class="doc-body">No major sentence changes detected in extracted key pages.</p>`;
           return;
         }
         out.innerHTML = `
-          <div class="doc-label">${data.file_a} → ${data.file_b} (${data.changes.length} changes)</div>
-          ${data.changes.map(c => `<div class="diff-line diff-${c.type}"><strong>${c.type === "added" ? "+ ADDED" : "− REMOVED"}:</strong> ${c.text}</div>`).join("")}
+          <div class="doc-label">${esc(data.file_a)} → ${esc(data.file_b)} (${data.changes.length} changes)</div>
+          ${data.changes.map(c => `<div class="diff-line diff-${esc(c.type)}"><strong>${c.type === "added" ? "+ ADDED" : "− REMOVED"}:</strong> ${esc(c.text)}</div>`).join("")}
         `;
       } catch {
         out.innerHTML = `<p class="doc-body">Could not reach backend.</p>`;
@@ -701,9 +729,10 @@
 
       try {
         const res = await fetch(`${API_BASE}/matrix`, { method: "POST", body: formData });
+        if (!res.ok) { out.innerHTML = `<p class="doc-body">Server error (${res.status}). Please try again.</p>`; return; }
         const data = await res.json();
-        const thead = `<tr><th>Company</th>${data.questions.map(q => `<th>${q}</th>`).join("")}</tr>`;
-        const tbody = data.rows.map(r => `<tr><td><strong>${r.company}</strong></td>${data.questions.map(q => `<td>${r.answers[q] || "N/A"}</td>`).join("")}</tr>`).join("");
+        const thead = `<tr><th>Company</th>${data.questions.map(q => `<th>${esc(q)}</th>`).join("")}</tr>`;
+        const tbody = data.rows.map(r => `<tr><td><strong>${esc(r.company)}</strong></td>${data.questions.map(q => `<td>${esc(r.answers[q] || "N/A")}</td>`).join("")}</tr>`).join("");
         out.innerHTML = `<table class="promise-table"><thead>${thead}</thead><tbody>${tbody}</tbody></table>`;
       } catch {
         out.innerHTML = `<p class="doc-body">Could not reach backend.</p>`;
@@ -727,7 +756,7 @@
       const syms = document.getElementById("compareInput").value.trim();
       if (!syms) return;
       const out = document.getElementById("compareResults");
-      out.innerHTML = `<p class="doc-body">Fetching live financials for ${syms}…</p>`;
+      out.innerHTML = `<p class="doc-body">Fetching live financials for ${esc(syms)}…</p>`;
       try {
         const res = await fetch(`${API_BASE}/compare-tickers?symbols=${encodeURIComponent(syms)}`);
         const data = await res.json();
@@ -738,7 +767,7 @@
               <th>Ticker</th><th>Market Cap</th><th>P/E</th><th>ROE</th><th>ROCE</th>
               <th>Net Margin</th><th>ETR</th><th>CCC</th><th>D/E</th><th>Altman Z</th><th>F-Score</th><th>FCF Yield</th>
             </tr></thead>
-            <tbody>${data.rows.map(r => r.error
+            <tbody>${escDeep(data.rows).map(r => r.error
               ? `<tr><td><strong>${r.symbol}</strong></td><td colspan="11">${r.error}</td></tr>`
               : `<tr><td><strong>${r.symbol}</strong></td><td>${r.market_cap}</td><td>${r.pe}</td><td>${r.roe}</td><td>${r.roce}</td><td>${r.net_margin}</td><td>${r.etr}</td><td>${r.ccc}</td><td>${r.debt_eq}</td><td>${r.altman_z}</td><td>${r.piotroski}</td><td>${r.fcf_yield}</td></tr>`
             ).join("")}</tbody>
@@ -891,7 +920,7 @@
               Category: section.replace(/_/g, " ").toUpperCase(),
               Metric: labelMap[k] || k,
               Value: val ?? "N/A",
-              Unit: (k.includes("pct") || k.includes("bps") || k.includes("days") || k.includes("ratio") || k.includes("zone") || k.includes("trap") || k.includes("piotroski") || k.includes("z") || k.includes("m")) ? "" : u
+              Unit: /pct|bps|days|_ratio|zone|trap|piotroski|altman_z|beneish_m|turnover|multiplier|coverage|debt_to|ev_ebitda/.test(k) ? "" : u
             });
           });
         }
@@ -933,8 +962,8 @@
     function selectFlag(index) {
       clearActive();
       document.getElementById(`flag-${index}`)?.classList.add("active");
-      const f = reportData?.red_flags?.[index];
-      if (!f) return;
+      if (!reportData?.red_flags?.[index]) return;
+      const f = escDeep(reportData.red_flags[index]);
 
       document.getElementById("docView").innerHTML = `
         <div class="doc-kicker">${f.category} &nbsp;·&nbsp; Severity: ${f.severity} &nbsp;·&nbsp; Page ${f.page}</div>
@@ -945,7 +974,7 @@
         <div class="doc-label">Verbatim Filing Excerpt</div>
         <div class="citation-box ${f.severity}">
           <p class="citation-quote">“${f.quote}”</p>
-          <div class="citation-foot">Source: Uploaded Filing &nbsp;·&nbsp; Page ${f.page} &nbsp;·&nbsp; <a href="#" onclick="jumpToPdfPage(${f.page}); return false;">Jump to Page in Split PDF →</a></div>
+          <div class="citation-foot">Source: Uploaded Filing &nbsp;·&nbsp; Page ${f.page} &nbsp;·&nbsp; <a href="#" onclick="jumpToPdfPage(${Number(f.page) || 0}); return false;">Jump to Page in Split PDF →</a></div>
         </div>
         <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice.</p>
       `;
@@ -961,7 +990,8 @@
       for (const file of files) formData.append("files", file);
 
       try {
-        const res = await fetch(`${API_BASE}/analyze`, { method: "POST", body: formData });
+        const res = await fetch(`${API_BASE}/analyze`, { method: "POST", headers: { "X-Session-Id": SESSION_ID }, body: formData });
+        if (!res.ok) throw new Error(`Server error ${res.status}`);
         reportData = await res.json();
         document.getElementById("sidebarTitle").textContent = `${(reportData.red_flags || []).length} Flag(s) Found`;
         document.getElementById("statusText").textContent = "Audited";
@@ -981,7 +1011,7 @@
       box.style.display = "block";
       box.textContent = "Searching filing excerpts…";
       try {
-        const res = await fetch(`${API_BASE}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q }) });
+        const res = await fetch(`${API_BASE}/chat`, { method: "POST", headers: { "Content-Type": "application/json", "X-Session-Id": SESSION_ID }, body: JSON.stringify({ question: q }) });
         const data = await res.json();
         box.textContent = data.answer;
         input.value = "";
@@ -999,8 +1029,8 @@
           const res = await fetch(`${API_BASE}/suggest?q=${encodeURIComponent(val.trim())}`);
           const data = await res.json();
           if (!data.results?.length) { box.style.display = "none"; return; }
-          box.innerHTML = data.results.map(r => `
-            <div onclick="pickCompany('${r.symbol}')" style="padding:8px 10px;border-bottom:1px solid var(--border);cursor:pointer;font-size:12px;">
+          box.innerHTML = escDeep(data.results).map(r => `
+            <div onclick="pickCompany('${safeSym(r.symbol)}')" style="padding:8px 10px;border-bottom:1px solid var(--border);cursor:pointer;font-size:12px;">
               <strong>${r.symbol}</strong> — ${r.name} <span style="color:var(--muted);font-size:10px;">(${r.exchange})</span>
             </div>`).join("");
           box.style.display = "block";
@@ -1277,7 +1307,7 @@
       if (!box || !list) return;
       if (!watchlist.length) { box.style.display = "none"; return; }
       box.style.display = "block";
-      list.innerHTML = watchlist.map(s => `<span class="chip" onclick="pickCompany('${s}')">${s}</span>`).join("");
+      list.innerHTML = watchlist.map(safeSym).map(s => `<span class="chip" onclick="pickCompany('${s}')">${s}</span>`).join("");
     }
 
     function recalcDCF() {
@@ -1309,10 +1339,10 @@
       const tv = (proj * (1 + tg)) / (r - tg);
       const pvTv = tv / Math.pow(1 + r, 5);
       const totalEv = pvSum + pvTv;
-      const unit = reportData.financial_bars?.unit || (reportData.currency ? `${reportData.currency} M` : "₹ Cr");
+      const unit = esc(reportData.financial_bars?.unit || (reportData.currency ? `${reportData.currency} M` : "₹ Cr"));
       const isInr = unit.includes("₹");
       const ccyPrefix = isInr ? "₹" : "";
-      const ccySuffix = isInr ? "" : ` ${reportData.currency || ""}`;
+      const ccySuffix = isInr ? "" : ` ${esc(reportData.currency)}`;
 
       const debt = Number(reportData.debt_latest || 0);
       const cash = Number(reportData.cash_latest || 0);
@@ -1336,7 +1366,7 @@
           ${perShare ? `<div><strong>Implied Price:</strong> ${ccyPrefix}${perShare.toFixed(2)}${ccySuffix}${upside ? ` (${upside > 0 ? "+" : ""}${upside}%)` : ""}</div>` : ""}
         </div>
         <div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted);">
-          FCF Basis: OCF ${fmtNum(rd.ocf, unit)} − Capex ${fmtNum(rd.capex, unit)} = ${fmtNum(fcf, unit)} · TV Formula: FCF5×(1+g)÷(WACC−g) · Bridge: EV ${fmtNum(totalEv, unit)} − Debt ${fmtNum(debt, unit)} + Cash ${fmtNum(cash, unit)} = Equity ${fmtNum(equityVal, unit)} ÷ ${sharesLabel} shares · FX/Fetch: ${reportData.fx_timestamp_ist || "N/A"}
+          FCF Basis: OCF ${fmtNum(rd.ocf, unit)} − Capex ${fmtNum(rd.capex, unit)} = ${fmtNum(fcf, unit)} · TV Formula: FCF5×(1+g)÷(WACC−g) · Bridge: EV ${fmtNum(totalEv, unit)} − Debt ${fmtNum(debt, unit)} + Cash ${fmtNum(cash, unit)} = Equity ${fmtNum(equityVal, unit)} ÷ ${sharesLabel} shares · FX/Fetch: ${esc(reportData.fx_timestamp_ist || "N/A")}
         </div>`;
     }
 
