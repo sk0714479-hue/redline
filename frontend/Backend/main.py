@@ -6,7 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, Header, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from finance_math import compute_all_finance_math
 from google import genai
@@ -30,7 +30,19 @@ app.add_middleware(
 
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
-LAST_FILING_CONTEXT = {"text": ""}
+# One filing context per browser session, so users never see each other's PDFs.
+FILING_CONTEXTS: dict[str, str] = {}
+MAX_SESSIONS = 100
+
+
+def _save_context(session_id: str, text: str) -> None:
+  if len(session_id) < 16:
+    return
+  FILING_CONTEXTS.pop(session_id, None)
+  if text:
+    FILING_CONTEXTS[session_id] = text
+    while len(FILING_CONTEXTS) > MAX_SESSIONS:
+      FILING_CONTEXTS.pop(next(iter(FILING_CONTEXTS)))
 
 SYSTEM_PROMPT = """
 You are a senior equity research and forensic financial analyst.
@@ -348,13 +360,14 @@ def company_search(query: str, years_limit: int = 5):
     years = [str(col.year) for col in sorted_cols]
     fy_end_date = sorted_cols[-1].strftime("%Y-%m-%d")
 
+  fy_cols = sorted(fin.columns)[-years_limit:] if fin is not None and not fin.empty else []
+
   def get_series(df, row_names):
     if df is None or df.empty:
       return [None] * len(years)
-    sorted_cols = sorted(df.columns)[-years_limit:]
     for name in row_names:
       if name in df.index:
-        return [_clean_val(df.loc[name, col]) for col in sorted_cols]
+        return [_clean_val(df.loc[name, col]) if col in df.columns else None for col in fy_cols]
     return [None] * len(years)
 
   currency = info.get("currency")
@@ -600,7 +613,7 @@ def company_search(query: str, years_limit: int = 5):
           {"label": "Sector", "value": sector_val, "note": industry_val or "Not reported in feed"},
           {"label": "Market Cap", "value": _format_unit_val(mcap_scaled, unit), "note": f"Price: {round(float(live_price), 2) if live_price else 'N/A'} {currency}"},
           {"label": "Trailing P/E", "value": round(float(trailing_pe), 2) if trailing_pe is not None else "N/A", "note": f"TTM EPS: {eps_ttm if eps_ttm is not None else 'N/A'} · Fwd: {round(float(fwd_pe_val), 2) if fwd_pe_val is not None else 'N/A'}"},
-          {"label": "Dividend Yield", "value": f"{round(float(div_yield_raw) * 100, 2)}%" if div_yield_raw else "Not reported in feed", "note": f"Beta: {round(float(beta_val), 2) if beta_val is not None else 'Not reported in feed'}"},
+          {"label": "Dividend Yield", "value": f"{round(float(div_yield_raw), 2)}%" if div_yield_raw else "Not reported in feed", "note": f"Beta: {round(float(beta_val), 2) if beta_val is not None else 'Not reported in feed'}"},
       ],
       "management_tone": {
           "score": 50,
@@ -683,7 +696,7 @@ def compare_tickers(symbols: str):
 
 
 @app.post("/analyze")
-async def analyze_pdfs(files: list[UploadFile] = File(...)):
+async def analyze_pdfs(files: list[UploadFile] = File(...), x_session_id: str = Header("")):
   combined_text = []
 
   for f in files:
@@ -693,7 +706,7 @@ async def analyze_pdfs(files: list[UploadFile] = File(...)):
       combined_text.append(f"=== FILE: {f.filename} ===\n{extracted}")
 
   if not combined_text:
-    LAST_FILING_CONTEXT["text"] = ""
+    _save_context(x_session_id, "")
     return {
         "company_name": "Unknown",
         "summary": "No readable text could be extracted (PDF may be scanned).",
@@ -714,7 +727,7 @@ async def analyze_pdfs(files: list[UploadFile] = File(...)):
     }
 
   full_prompt = "\n\n".join(combined_text)
-  LAST_FILING_CONTEXT["text"] = full_prompt
+  _save_context(x_session_id, full_prompt)
 
   response = client.models.generate_content(
       model="gemini-3.5-flash-lite",
@@ -757,18 +770,18 @@ async def redline_diff(files: list[UploadFile] = File(...)):
     if tag == "equal":
       continue
     if tag in ("delete", "replace"):
-      for ln in lines_a[i1:i2][:4]:
+      for ln in lines_a[i1:i2]:
         changes.append({"type": "removed", "text": ln})
     if tag in ("insert", "replace"):
-      for ln in lines_b[j1:j2][:4]:
+      for ln in lines_b[j1:j2]:
         changes.append({"type": "added", "text": ln})
-    if len(changes) >= 40:
+    if len(changes) >= 200:
       break
 
   return {
       "file_a": files[0].filename,
       "file_b": files[1].filename,
-      "changes": changes[:40],
+      "changes": changes[:200],
   }
 
 
@@ -809,15 +822,16 @@ EXCERPT:
 
 
 @app.post("/chat")
-async def chat_with_filing(req: ChatRequest):
-  if not LAST_FILING_CONTEXT["text"]:
+async def chat_with_filing(req: ChatRequest, x_session_id: str = Header("")):
+  context = FILING_CONTEXTS.get(x_session_id, "")
+  if not context:
     return {"answer": "Upload and analyze at least one PDF first."}
 
   chat_prompt = f"""
 You are a senior equity research analyst. Answer strictly from the excerpts below. Cite page numbers when possible.
 
 FILING EXCERPTS:
-{LAST_FILING_CONTEXT["text"][:30000]}
+{context[:30000]}
 
 USER QUESTION:
 {req.question}
