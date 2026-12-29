@@ -24,24 +24,24 @@
       height: 100vh; display: flex; flex-direction: column; overflow: hidden;
     }
     header {
-      height: 52px; border-bottom: 1px solid var(--border); background: var(--surface);
-      padding: 0 18px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 10px;
+      min-height: 52px; border-bottom: 1px solid var(--border); background: var(--surface);
+      padding: 6px 14px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 8px; flex-wrap: wrap;
     }
-    .brand { display: flex; align-items: baseline; gap: 10px; flex-shrink: 0; }
+    .brand { display: flex; align-items: baseline; gap: 8px; flex-shrink: 0; }
     .brand h1 { font-family: 'Newsreader', serif; font-size: 20px; font-weight: 600; }
-    .brand span { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
-    .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+    .brand span { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
     .file-label, button.secondary {
-      font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 500;
-      padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px;
+      font-family: 'IBM Plex Sans', sans-serif; font-size: 11.5px; font-weight: 500;
+      padding: 5px 8px; border: 1px solid var(--border); border-radius: 4px;
       cursor: pointer; background: var(--bg); color: var(--text); white-space: nowrap;
     }
     #pdfInput { display: none; }
     button.primary {
-      font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 500;
-      background: var(--accent); color: #fff; border: none; padding: 7px 13px; border-radius: 4px; cursor: pointer; white-space: nowrap;
+      font-family: 'IBM Plex Sans', sans-serif; font-size: 11.5px; font-weight: 500;
+      background: var(--accent); color: #fff; border: none; padding: 6px 11px; border-radius: 4px; cursor: pointer; white-space: nowrap; flex-shrink: 0;
     }
-    main { display: grid; grid-template-columns: 290px 1fr; flex: 1; overflow: hidden; }
+    main { display: grid; grid-template-columns: 280px 1fr; flex: 1; overflow: hidden; }
     aside {
       border-right: 1px solid var(--border); background: var(--surface);
       display: flex; flex-direction: column; overflow: hidden;
@@ -157,15 +157,15 @@
     </div>
     <div class="actions">
       <div style="position:relative;">
-        <input id="tickerInput" type="text" autocomplete="off" placeholder="Search 1 or 2-3 tickers (e.g. TCS.BO, INFY.NS)" style="padding:6px 10px;font-size:12px;border:1px solid var(--border);border-radius:4px;width:230px;" oninput="handleSuggest(this.value)" onkeydown="if(event.key==='Enter') searchCompany()" />
+        <input id="tickerInput" type="text" autocomplete="off" placeholder="Ticker or 2–3 (TCS.BO, INFY.NS)" style="padding:5px 9px;font-size:11.5px;border:1px solid var(--border);border-radius:4px;width:185px;" oninput="handleSuggest(this.value)" onkeydown="if(event.key==='Enter') searchCompany()" />
         <div id="suggestBox" style="display:none;position:absolute;top:34px;left:0;width:290px;background:#fff;border:1px solid var(--border);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,0.08);z-index:99;max-height:240px;overflow-y:auto;"></div>
       </div>
       <button class="secondary" onclick="searchCompany()">Search</button>
-      <button class="secondary" id="clearCompanyBtn" onclick="clearCompany()" title="Remove selected company" style="display:none;color:var(--high);">✕ Company</button>
-      <button class="secondary" onclick="exportExcel()">Export Excel</button>
+      <button class="secondary" id="clearCompanyBtn" onclick="clearCompany()" title="Remove selected company" style="display:none;color:var(--high);">✕ Co.</button>
+      <button class="secondary" onclick="exportExcel()">Excel</button>
       <button class="secondary" onclick="togglePdfPane()">Split PDF</button>
-      <button class="secondary" onclick="window.print()">Download Brief</button>
-      <label class="file-label" for="pdfInput" id="fileLabel">Choose 1+ PDFs</label>
+      <button class="secondary" onclick="window.print()">Brief</button>
+      <label class="file-label" for="pdfInput" id="fileLabel">PDFs</label>
       <button class="secondary" id="clearPdfBtn" onclick="clearPdf()" title="Remove selected PDF(s)" style="display:none;color:var(--high);">✕ PDF</button>
       <input type="file" id="pdfInput" accept=".pdf" multiple />
       <button class="primary" onclick="analyze()">Run Audit</button>
@@ -264,8 +264,8 @@
     document.getElementById("pdfInput").addEventListener("change", (e) => {
       const files = e.target.files;
       document.getElementById("fileLabel").textContent = files.length === 1
-        ? (files[0].name.length > 20 ? files[0].name.slice(0, 18) + "…" : files[0].name)
-        : (files.length > 1 ? `${files.length} PDFs Selected` : "Choose 1+ PDFs");
+        ? (files[0].name.length > 16 ? files[0].name.slice(0, 14) + "…" : files[0].name)
+        : (files.length > 1 ? `${files.length} PDFs` : "PDFs");
       document.getElementById("clearPdfBtn").style.display = files.length > 0 ? "inline-block" : "none";
       if (files.length > 0) {
         if (currentPdfUrl) URL.revokeObjectURL(currentPdfUrl);
@@ -304,7 +304,7 @@
     function clearPdf() {
       const input = document.getElementById("pdfInput");
       input.value = "";
-      document.getElementById("fileLabel").textContent = "Choose 1+ PDFs";
+      document.getElementById("fileLabel").textContent = "PDFs";
       document.getElementById("clearPdfBtn").style.display = "none";
       if (currentPdfUrl) {
         URL.revokeObjectURL(currentPdfUrl);
@@ -330,9 +330,14 @@
 
     const fmtNum = (v, unit = "₹ Cr") => {
       if (v === null || v === undefined || isNaN(v)) return "N/A";
-      const locale = unit.includes("₹") ? "en-IN" : "en-US";
-      const formatted = Number(v).toLocaleString(locale, { maximumFractionDigits: 0 });
-      return unit.includes("₹") ? `₹${formatted} Cr` : `${formatted} ${unit}`;
+      const num = Number(v);
+      const isInr = unit.includes("₹");
+      const locale = isInr ? "en-IN" : "en-US";
+      const absNum = Math.abs(num);
+      const txt = absNum < 10 ? num.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : absNum < 100 ? num.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+        : num.toLocaleString(locale, { maximumFractionDigits: 0 });
+      return isInr ? `₹${txt} Cr` : `${txt} ${unit}`;
     };
 
     function computeRiskScore() {
@@ -410,7 +415,8 @@
 
       const m = reportData.math_engine || {};
       const f = m.forensic || {}, t = m.tax || {}, d = m.dupont || {}, e = m.efficiency || {}, s = m.solvency || {}, v = m.valuation || {}, g = m.governance || {};
-      const u = reportData.financial_bars?.unit || "₹ Cr";
+      const rd = reportData.raw_denominators || {};
+      const u = reportData.financial_bars?.unit || (reportData.currency ? `${reportData.currency} M` : "₹ Cr");
       const tone = reportData.management_tone || {};
       const isTickerMode = reportData.source === "ticker";
 
@@ -472,11 +478,11 @@
             <thead><tr><th>Year</th><th>Revenue</th><th>EBITDA</th><th>Net Profit</th><th>OCF</th><th>Debt</th></tr></thead>
             <tbody>${finTable.map(r => `<tr>
               <td><strong>${r.year}</strong></td>
-              <td>${fmtNum(r.revenue, u)}</td>
-              <td>${fmtNum(r.ebitda, u)}</td>
-              <td>${fmtNum(r.pat, u)}</td>
-              <td>${fmtNum(r.ocf, u)}</td>
-              <td>${fmtNum(r.debt, u)}</td>
+              <td>${r.revenue === null || r.revenue === undefined ? "Not reported in feed" : fmtNum(r.revenue, u)}</td>
+              <td>${r.ebitda === null || r.ebitda === undefined ? "Not reported in feed" : fmtNum(r.ebitda, u)}</td>
+              <td>${r.pat === null || r.pat === undefined ? "Not reported in feed" : fmtNum(r.pat, u)}</td>
+              <td>${r.ocf === null || r.ocf === undefined ? "Not reported in feed" : fmtNum(r.ocf, u)}</td>
+              <td>${r.debt === null || r.debt === undefined ? "Not reported in feed" : fmtNum(r.debt, u)}</td>
             </tr>`).join("")}</tbody>
           </table>
         </div>` : "";
@@ -485,15 +491,17 @@
         ? "Audit Risk: Pending PDF (API Financials Loaded)"
         : `Risk Score: ${computeRiskScore()}/100`;
 
-      const taxSub = reportData.pbt_latest
+      const taxSub = reportData.pbt_latest !== null && reportData.pbt_latest !== undefined
         ? `ETR: ${fmt(t.effective_tax_rate_pct, "%")} (PBT: ${fmtNum(reportData.pbt_latest, u)})`
         : `ETR: ${fmt(t.effective_tax_rate_pct, "%")}`;
 
       const cashTaxSub = t.cash_tax_paid !== null && t.cash_tax_paid !== undefined
         ? `${fmt(t.cash_tax_vs_expense_pct, "%")} of P&L tax`
-        : "Not disclosed in API feed";
+        : "Not reported in feed";
 
-      const metaStrip = `Source: ${reportData.data_provider || "Redline Engine"} · ${reportData.basis || u}${reportData.fetched_at_ist ? ` · Updated ${reportData.fetched_at_ist}` : ""}`;
+      const metaStrip = `Ticker: ${reportData.symbol || "N/A"} · Source: ${reportData.data_provider || "Redline Engine"} · FY-End: ${reportData.fy_end_date || "N/A"} · Basis: ${reportData.basis || u}${reportData.fetched_at_ist ? ` · FX/Fetch: ${reportData.fetched_at_ist}` : ""}`;
+
+      const denomLine = `Denominators: EV ${fmtNum(rd.ev, u)} · EBITDA ${fmtNum(rd.ebitda, u)} · PAT ${fmtNum(rd.pat, u)} · OCF ${fmtNum(rd.ocf, u)} (OCF/PAT ${rd.ocf_to_pat_pct ?? "N/A"}%) · Jurisdiction: ${reportData.tax_jurisdiction || "N/A"}`;
 
       document.getElementById("docView").innerHTML = `
         <div class="doc-kicker">${reportData.fiscal_period || "Annual Report Analysis"} &nbsp;·&nbsp; ${kickerRisk}</div>
@@ -557,25 +565,26 @@
           </div>
           <div class="chart-card"><div class="doc-label">${reportData.revenue_mix?.title || "Revenue Mix (%)"}</div><canvas id="pieChart"></canvas></div>
           <div class="chart-card"><div class="doc-label">Cash Flow Bridge (${u})</div><canvas id="bridgeChart"></canvas></div>
-          <div class="chart-card"><div class="doc-label">Debt Maturity Wall (${u})</div><canvas id="debtChart"></canvas></div>
+          <div class="chart-card"><div class="doc-label">Debt Maturity Wall (PDF Only)</div><canvas id="debtChart"></canvas></div>
         </div>
 
         <div class="doc-label">Tax Forensics (Direct Tax, Cash Paid & Disputes)</div>
         <div class="metrics-grid">
           ${card("Tax Expense (P&L)", fmtNum(t.tax_expense, u), taxSub)}
           ${card("Cash Tax Paid", fmtNum(t.cash_tax_paid, u), cashTaxSub)}
-          ${card("ETR vs Statutory", fmt(t.etr_gap_bps, " bps"), `Base: ${fmt(t.statutory_tax_rate_pct, "%")}`)}
+          ${card("ETR vs Statutory", fmt(t.etr_gap_bps, " bps"), `Base: ${fmt(t.statutory_tax_rate_pct, "%")} · ${reportData.tax_jurisdiction || ""}`)}
           ${isTickerMode ? "" : card("Disputed Tax", fmtNum(t.disputed_tax, u), `${fmt(t.disputed_tax_pct_pat, "%")} of PAT · ${fmt(t.disputed_tax_pct_nw, "%")} of NW`)}
           ${isTickerMode ? "" : card("Deferred Tax (DTA / DTL)", `${fmt(t.deferred_tax_asset)} / ${fmt(t.deferred_tax_liab)}`, u)}
         </div>
 
         <div class="doc-label">Forensic Math Engine (Python Verified)</div>
         <div class="metrics-grid">
-          ${card("Altman Z-Score", fmt(f.altman_z), f.altman_zone || "")}
-          ${card("Beneish M-Score", fmt(f.beneish_m), f.beneish_zone || "")}
-          ${card("Piotroski F-Score", f.piotroski_max ? `${f.piotroski_f} / ${f.piotroski_max}` : "N/A", "Financial strength")}
-          ${card("OCF / PAT", fmt(s.ocf_to_pat_pct, "%"), "Earnings quality")}
+          ${card("Altman Z-Score", fmt(f.altman_z), f.altman_zone || "Inputs: WC/TA, RE/TA, EBIT/TA, MVE/TL, S/TA")}
+          ${card("Beneish M-Score", fmt(f.beneish_m), f.beneish_zone || "Inputs: DSRI, GMI, AQI, SGI, DEPI")}
+          ${card("Piotroski F-Score", f.piotroski_max ? `${f.piotroski_f} / ${f.piotroski_max}` : "N/A", "9-point signal check")}
+          ${card("OCF / PAT", fmt(s.ocf_to_pat_pct, "%"), `OCF ${fmtNum(rd.ocf, u)} / PAT ${fmtNum(rd.pat, u)}`)}
         </div>
+        <div class="doc-meta-strip">${denomLine}</div>
 
         ${govHtml}
 
@@ -583,7 +592,7 @@
         <div class="metrics-grid">
           ${card("ROE / ROCE", `${fmt(d.roe_pct, "%")} / ${fmt(d.roce_pct, "%")}`, `Margin ${fmt(d.net_margin_pct, "%")}`)}
           ${card("Cash Conv. Cycle", fmt(e.ccc_days, " d"), `DSO ${fmt(e.dso_days)} · DIO ${fmt(e.dio_days)} · DPO ${fmt(e.dpo_days)}`)}
-          ${card("WACC (Baseline)", fmt(v.wacc_pct, "%"), `EV/EBITDA: ${fmt(v.ev_ebitda, "x")}`)}
+          ${card("WACC (Baseline)", fmt(v.wacc_pct, "%"), `EV/EBITDA: ${fmt(v.ev_ebitda, "x")} (EV ${fmtNum(rd.ev, u)})`)}
           ${card("Free Cash Flow", fmtNum(v.fcf, u), `Yield: ${fmt(v.fcf_yield_pct, "%")}`)}
         </div>
 
@@ -761,14 +770,14 @@
 
       const bars = reportData.financial_bars || {};
       const barCtx = document.getElementById("barChart")?.getContext("2d");
-      if (barCtx && bars.labels?.length) {
+      if (barCtx && bars.labels?.length && (bars.revenue || []).some(v => v !== null && v !== undefined)) {
         charts.push(new Chart(barCtx, {
           type: "bar",
           data: { labels: bars.labels, datasets: [{ label: "Revenue", data: bars.revenue || [], backgroundColor: "#0f172a" }, { label: "Net Profit", data: bars.profit || [], backgroundColor: "#991b1b" }] },
           options: { responsive: true, interaction: { mode: "index", intersect: false }, plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true } } }
         }));
       } else {
-        showEmptyChart("barChart");
+        showEmptyChart("barChart", "Revenue vs. Net Profit series not reported in feed");
       }
 
       const mix = reportData.revenue_mix || {};
@@ -780,7 +789,7 @@
           options: { responsive: true, plugins: { legend: { position: "bottom" } } }
         }));
       } else {
-        showEmptyChart("pieChart");
+        showEmptyChart("pieChart", "Revenue split series not reported in feed");
       }
 
       const cb = reportData.math_engine?.cash_bridge || {};
@@ -792,7 +801,7 @@
           options: { responsive: true, plugins: { legend: { display: false } } }
         }));
       } else {
-        showEmptyChart("bridgeChart");
+        showEmptyChart("bridgeChart", "Cash flow bridge series not reported in feed");
       }
 
       const dw = reportData.math_engine?.debt_wall || {};
@@ -804,7 +813,7 @@
           options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
         }));
       } else {
-        showEmptyChart("debtChart", "Debt maturity schedule not reported via API — upload Annual Report PDF & Run Audit to unlock <1Y / 1–3Y / >3Y buckets.");
+        showEmptyChart("debtChart", "Strictly PDF-unlocked: <1Y / 1–3Y / >3Y maturity buckets are not reported via API.");
       }
     }
 
@@ -1065,9 +1074,10 @@
       const vals = isCandle
         ? ohlc.flatMap(x => [x.l, x.h]).filter(n => typeof n === "number" && !isNaN(n))
         : prices.filter(n => typeof n === "number" && !isNaN(n));
-      const minVal = vals.length ? Math.min(...vals) : 0;
+      const minVal = vals.length ? Math.max(0, Math.min(...vals)) : 0;
       const maxVal = vals.length ? Math.max(...vals) : 1;
       const pad = Math.max((maxVal - minVal) * 0.06, 1);
+      const ccy = reportData?.currency || "INR";
 
       const candlePlugin = {
         id: "redlineCandles",
@@ -1136,16 +1146,16 @@
                   const i = item.dataIndex;
                   if (isCandle && ohlc[i]) {
                     const x = ohlc[i];
-                    return `O: ₹${x.o}  H: ₹${x.h}  L: ₹${x.l}  C: ₹${x.c}`;
+                    return `O: ${x.o}  H: ${x.h}  L: ${x.l}  C: ${x.c} ${ccy}`;
                   }
-                  return `Price: ₹${prices[i]}`;
+                  return `Price: ${prices[i]} ${ccy}`;
                 }
               }
             }
           },
           scales: {
             x: { ticks: { maxTicksLimit: 8 } },
-            y: { min: minVal - pad, max: maxVal + pad }
+            y: { min: Math.max(0, minVal - pad), max: maxVal + pad }
           }
         }
       });
@@ -1199,16 +1209,19 @@
       const tv = (proj * (1 + tg)) / (r - tg);
       const pvTv = tv / Math.pow(1 + r, 5);
       const totalEv = pvSum + pvTv;
-      const unit = reportData.financial_bars?.unit || "₹ Cr";
+      const unit = reportData.financial_bars?.unit || (reportData.currency ? `${reportData.currency} M` : "₹ Cr");
+      const isInr = unit.includes("₹");
+      const ccyPrefix = isInr ? "₹" : "";
+      const ccySuffix = isInr ? "" : ` ${reportData.currency || ""}`;
 
       const debt = Number(reportData.debt_latest || 0);
       const cash = Number(reportData.cash_latest || 0);
       const equityVal = totalEv - debt + cash;
 
       const shares = reportData.shares_outstanding;
-      const divisor = unit.includes("₹") ? 1e7 : 1e6;
+      const divisor = isInr ? 1e7 : 1e6;
       const sharesLabel = shares
-        ? `${(shares / divisor).toFixed(2)} ${unit.includes("₹") ? "Cr" : "M"}`
+        ? `${(shares / divisor).toFixed(2)} ${isInr ? "Cr" : "M"}`
         : "N/A";
       const perShare = shares ? (equityVal * divisor) / shares : null;
       const liveText = document.getElementById("livePriceVal")?.textContent || "";
@@ -1220,10 +1233,10 @@
           <div><strong>PV of 5Y FCF:</strong> ${fmtNum(pvSum, unit)}</div>
           <div><strong>PV of Terminal:</strong> ${fmtNum(pvTv, unit)}</div>
           <div><strong>Intrinsic EV:</strong> ${fmtNum(totalEv, unit)}</div>
-          ${perShare ? `<div><strong>Implied Price:</strong> ${unit.includes("₹") ? "₹" : ""}${Math.round(perShare).toLocaleString(unit.includes("₹") ? "en-IN" : "en-US")}${upside ? ` (${upside > 0 ? "+" : ""}${upside}%)` : ""}</div>` : ""}
+          ${perShare ? `<div><strong>Implied Price:</strong> ${ccyPrefix}${perShare.toFixed(2)}${ccySuffix}${upside ? ` (${upside > 0 ? "+" : ""}${upside}%)` : ""}</div>` : ""}
         </div>
         <div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted);">
-          Bridge: EV ${fmtNum(totalEv, unit)} − Debt ${fmtNum(debt, unit)} + Cash ${fmtNum(cash, unit)} = Equity ${fmtNum(equityVal, unit)} ÷ ${sharesLabel} shares
+          Bridge: EV ${fmtNum(totalEv, unit)} − Debt ${fmtNum(debt, unit)} + Cash ${fmtNum(cash, unit)} = Equity ${fmtNum(equityVal, unit)} ÷ ${sharesLabel} shares · FX/Fetch: ${reportData.fx_timestamp_ist || "N/A"}
         </div>`;
     }
 
