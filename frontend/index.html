@@ -91,7 +91,8 @@
     .pdf-pane iframe { flex: 1; width: 100%; border: none; }
 
     .doc-sheet { max-width: 920px; margin: 0 auto; }
-    .doc-kicker { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--muted); text-transform: uppercase; margin-bottom: 6px; }
+    .doc-kicker { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--muted); text-transform: uppercase; margin-bottom: 4px; }
+    .doc-meta-strip { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--muted); margin-bottom: 10px; }
     .doc-title { font-family: 'Newsreader', serif; font-size: 28px; font-weight: 500; margin-bottom: 10px; }
     .doc-body { font-size: 14px; line-height: 1.6; color: #27272a; margin-bottom: 18px; }
     .doc-rule { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
@@ -238,6 +239,7 @@
     let currentSymbol = null;
     let livePriceTimer = null;
     let liveChartTimer = null;
+    let istClockTimer = null;
     let stockChartInstance = null;
     let stockChartMode = "line";
     let lastStockPeriod = "max";
@@ -245,6 +247,19 @@
     let stockZoomRange = null;
     let watchlist = JSON.parse(localStorage.getItem("redline_watchlist") || "[]");
     let reportData = null;
+
+    function tickIstClock() {
+      const el = document.getElementById("liveIstClock");
+      if (!el) return;
+      const now = new Date().toLocaleTimeString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false
+      });
+      el.textContent = `IST ${now}`;
+    }
 
     document.getElementById("pdfInput").addEventListener("change", (e) => {
       const files = e.target.files;
@@ -274,6 +289,7 @@
       stockZoomRange = null;
       if (livePriceTimer) { clearInterval(livePriceTimer); livePriceTimer = null; }
       if (liveChartTimer) { clearInterval(liveChartTimer); liveChartTimer = null; }
+      if (istClockTimer) { clearInterval(istClockTimer); istClockTimer = null; }
       if (stockChartInstance) { stockChartInstance.destroy(); stockChartInstance = null; }
       document.getElementById("tickerInput").value = "";
       document.getElementById("clearCompanyBtn").style.display = "none";
@@ -439,7 +455,7 @@
               <input id="dcfTerm" type="range" min="1" max="6" step="0.5" value="4" style="width:100%;" oninput="recalcDCF()" />
             </div>
           </div>
-          <div id="dcfOutput" style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid var(--border);font-size:13px;"></div>
+          <div id="dcfOutput" style="padding-top:10px;border-top:1px solid var(--border);font-size:13px;"></div>
         </div>` : "";
 
       const promises = reportData.promise_tracker || [];
@@ -447,6 +463,23 @@
         <div class="doc-label">Management Promise Tracker</div>
         <table class="promise-table"><thead><tr><th>Topic</th><th>Promise</th><th>Reality</th><th>Status</th></tr></thead>
         <tbody>${promises.map(p => `<tr><td><strong>${p.topic}</strong></td><td>${p.promise}</td><td>${p.reality}</td><td><span class="status-badge status-${(p.status||"In").split(" ")[0]}">${p.status}</span></td></tr>`).join("")}</tbody></table>` : "";
+
+      const finTable = reportData.financial_table || [];
+      const finTableHtml = finTable.length ? `
+        <div class="doc-label">Multi-Year Financial Summary (${u})</div>
+        <div style="overflow-x:auto;">
+          <table class="promise-table">
+            <thead><tr><th>Year</th><th>Revenue</th><th>EBITDA</th><th>Net Profit</th><th>OCF</th><th>Debt</th></tr></thead>
+            <tbody>${finTable.map(r => `<tr>
+              <td><strong>${r.year}</strong></td>
+              <td>${fmtNum(r.revenue, u)}</td>
+              <td>${fmtNum(r.ebitda, u)}</td>
+              <td>${fmtNum(r.pat, u)}</td>
+              <td>${fmtNum(r.ocf, u)}</td>
+              <td>${fmtNum(r.debt, u)}</td>
+            </tr>`).join("")}</tbody>
+          </table>
+        </div>` : "";
 
       const kickerRisk = isTickerMode
         ? "Audit Risk: Pending PDF (API Financials Loaded)"
@@ -456,8 +489,15 @@
         ? `ETR: ${fmt(t.effective_tax_rate_pct, "%")} (PBT: ${fmtNum(reportData.pbt_latest, u)})`
         : `ETR: ${fmt(t.effective_tax_rate_pct, "%")}`;
 
+      const cashTaxSub = t.cash_tax_paid !== null && t.cash_tax_paid !== undefined
+        ? `${fmt(t.cash_tax_vs_expense_pct, "%")} of P&L tax`
+        : "Not disclosed in API feed";
+
+      const metaStrip = `Source: ${reportData.data_provider || "Redline Engine"} · ${reportData.basis || u}${reportData.fetched_at_ist ? ` · Updated ${reportData.fetched_at_ist}` : ""}`;
+
       document.getElementById("docView").innerHTML = `
         <div class="doc-kicker">${reportData.fiscal_period || "Annual Report Analysis"} &nbsp;·&nbsp; ${kickerRisk}</div>
+        <div class="doc-meta-strip">${metaStrip}</div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
           <h2 class="doc-title" style="margin-bottom:0;">${reportData.company_name || "Company Overview"}</h2>
           ${reportData.symbol ? `<button class="secondary" onclick="toggleWatchlist('${reportData.symbol}')">${isWatched(reportData.symbol) ? "★ Saved" : "☆ Save to Watchlist"}</button>` : ""}
@@ -475,7 +515,7 @@
 
         <div class="chart-card" id="stockHistoryCard" style="margin-bottom:14px;display:none;">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
-            <div class="doc-label" style="margin:0;">Stock Price History — Split-Adjusted Close <span id="stockSinceLabel" style="font-weight:400;"></span></div>
+            <div class="doc-label" style="margin:0;">Stock Price History — Split-Adjusted Close <span id="stockSinceLabel" style="font-weight:400;"></span> <span id="liveIstClock" style="margin-left:6px;font-weight:500;"></span></div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
               <span class="chip" data-period="live" onclick="loadStockHistory('live', this)" style="color:var(--high);font-weight:600;">● LIVE</span>
               <span class="chip" data-period="1d" onclick="loadStockHistory('1d', this)">1D</span>
@@ -523,7 +563,7 @@
         <div class="doc-label">Tax Forensics (Direct Tax, Cash Paid & Disputes)</div>
         <div class="metrics-grid">
           ${card("Tax Expense (P&L)", fmtNum(t.tax_expense, u), taxSub)}
-          ${card("Cash Tax Paid", fmtNum(t.cash_tax_paid, u), `${fmt(t.cash_tax_vs_expense_pct, "%")} of P&L tax`)}
+          ${card("Cash Tax Paid", fmtNum(t.cash_tax_paid, u), cashTaxSub)}
           ${card("ETR vs Statutory", fmt(t.etr_gap_bps, " bps"), `Base: ${fmt(t.statutory_tax_rate_pct, "%")}`)}
           ${isTickerMode ? "" : card("Disputed Tax", fmtNum(t.disputed_tax, u), `${fmt(t.disputed_tax_pct_pat, "%")} of PAT · ${fmt(t.disputed_tax_pct_nw, "%")} of NW`)}
           ${isTickerMode ? "" : card("Deferred Tax (DTA / DTL)", `${fmt(t.deferred_tax_asset)} / ${fmt(t.deferred_tax_liab)}`, u)}
@@ -549,10 +589,13 @@
 
         ${dcfHtml}
         ${promiseHtml}
+        ${finTableHtml}
         ${(reportData.comparison_highlights || []).length ? `<div class="doc-label">Multi-Year Comparison Highlights</div><ul class="highlights-list">${reportData.comparison_highlights.map(h => `<li>${h}</li>`).join("")}</ul>` : ""}
-        <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice.</p>
+        <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice. Market data may be delayed by up to 15 minutes.</p>
       `;
 
+      tickIstClock();
+      if (!istClockTimer) istClockTimer = setInterval(tickIstClock, 1000);
       renderCharts();
       recalcDCF();
     }
@@ -694,6 +737,7 @@
     function showEmptyChart(id, msg = "Data unavailable for this ticker") {
       const el = document.getElementById(id);
       if (el && el.parentElement) {
+        el.parentElement.querySelectorAll(".chart-empty").forEach(n => n.remove());
         el.style.display = "none";
         const note = document.createElement("div");
         note.className = "chart-empty";
@@ -706,6 +750,14 @@
       charts.forEach(c => c.destroy());
       charts = [];
       if (!reportData) return;
+
+      ["barChart", "pieChart", "bridgeChart", "debtChart"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.parentElement) {
+          el.style.display = "block";
+          el.parentElement.querySelectorAll(".chart-empty").forEach(n => n.remove());
+        }
+      });
 
       const bars = reportData.financial_bars || {};
       const barCtx = document.getElementById("barChart")?.getContext("2d");
@@ -752,7 +804,7 @@
           options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
         }));
       } else {
-        showEmptyChart("debtChart", "Debt maturity schedule not reported via API");
+        showEmptyChart("debtChart", "Debt maturity schedule not reported via API — upload Annual Report PDF & Run Audit to unlock <1Y / 1–3Y / >3Y buckets.");
       }
     }
 
@@ -1149,19 +1201,29 @@
       const totalEv = pvSum + pvTv;
       const unit = reportData.financial_bars?.unit || "₹ Cr";
 
+      const debt = Number(reportData.debt_latest || 0);
+      const cash = Number(reportData.cash_latest || 0);
+      const equityVal = totalEv - debt + cash;
+
       const shares = reportData.shares_outstanding;
       const divisor = unit.includes("₹") ? 1e7 : 1e6;
-      const perShare = shares ? (totalEv * divisor) / shares : null;
+      const sharesLabel = shares
+        ? `${(shares / divisor).toFixed(2)} ${unit.includes("₹") ? "Cr" : "M"}`
+        : "N/A";
+      const perShare = shares ? (equityVal * divisor) / shares : null;
       const liveText = document.getElementById("livePriceVal")?.textContent || "";
       const livePx = parseFloat(liveText.replace(/[^\d.]/g, ""));
       const upside = (perShare && livePx) ? (((perShare - livePx) / livePx) * 100).toFixed(1) : null;
 
       out.innerHTML = `
-        <div style="display:flex;flex-wrap:wrap;gap:14px;width:100%;justify-content:space-between;">
+        <div style="display:flex;flex-wrap:wrap;gap:14px;width:100%;justify-content:space-between;margin-bottom:6px;">
           <div><strong>PV of 5Y FCF:</strong> ${fmtNum(pvSum, unit)}</div>
           <div><strong>PV of Terminal:</strong> ${fmtNum(pvTv, unit)}</div>
           <div><strong>Intrinsic EV:</strong> ${fmtNum(totalEv, unit)}</div>
           ${perShare ? `<div><strong>Implied Price:</strong> ${unit.includes("₹") ? "₹" : ""}${Math.round(perShare).toLocaleString(unit.includes("₹") ? "en-IN" : "en-US")}${upside ? ` (${upside > 0 ? "+" : ""}${upside}%)` : ""}</div>` : ""}
+        </div>
+        <div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted);">
+          Bridge: EV ${fmtNum(totalEv, unit)} − Debt ${fmtNum(debt, unit)} + Cash ${fmtNum(cash, unit)} = Equity ${fmtNum(equityVal, unit)} ÷ ${sharesLabel} shares
         </div>`;
     }
 
