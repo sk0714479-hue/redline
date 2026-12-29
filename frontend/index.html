@@ -421,6 +421,9 @@
       const isTickerMode = reportData.source === "ticker";
 
       const trapBanner = f.cash_conversion_trap ? `<div class="math-alert"><strong>Cash Conversion Trap Detected:</strong> Operating cash flow is less than 70% of reported Net Profit—verify receivables and revenue recognition.</div>` : "";
+      const warnHtml = reportData.coverage_warning
+        ? `<div class="math-alert" style="background:var(--med-bg);border-color:#fde68a;color:var(--med);"><strong>Data Coverage Warning:</strong> ${reportData.coverage_warning}</div>`
+        : "";
 
       const kpisHtml = (reportData.operational_kpis || []).length ? `
         <div class="doc-label">Operational KPIs & Unit Economics</div>
@@ -487,9 +490,10 @@
           </table>
         </div>` : "";
 
+      const badgeLabel = reportData.audit_badge || (isTickerMode ? "Yahoo Finance (yfinance) · Unaudited API" : "Filing-Verified (PDF Audit)");
       const kickerRisk = isTickerMode
-        ? "Audit Risk: Pending PDF (API Financials Loaded)"
-        : `Risk Score: ${computeRiskScore()}/100`;
+        ? `Audit Risk: Pending PDF · ${badgeLabel}`
+        : `Risk Score: ${computeRiskScore()}/100 · ${badgeLabel}`;
 
       const taxSub = reportData.pbt_latest !== null && reportData.pbt_latest !== undefined
         ? `ETR: ${fmt(t.effective_tax_rate_pct, "%")} (PBT: ${fmtNum(reportData.pbt_latest, u)})`
@@ -499,9 +503,9 @@
         ? `${fmt(t.cash_tax_vs_expense_pct, "%")} of P&L tax`
         : "Not reported in feed";
 
-      const metaStrip = `Ticker: ${reportData.symbol || "N/A"} · Source: ${reportData.data_provider || "Redline Engine"} · FY-End: ${reportData.fy_end_date || "N/A"} · Basis: ${reportData.basis || u}${reportData.fetched_at_ist ? ` · FX/Fetch: ${reportData.fetched_at_ist}` : ""}`;
+      const metaStrip = `Ticker: ${reportData.symbol || "N/A"} · Source: ${badgeLabel} · FY-End: ${reportData.fy_end_date || "N/A"} · Basis: ${reportData.basis || u}${reportData.fetched_at_ist ? ` · FX/Fetch: ${reportData.fetched_at_ist}` : ""}`;
 
-      const denomLine = `Denominators: EV ${fmtNum(rd.ev, u)} · EBITDA ${fmtNum(rd.ebitda, u)} · PAT ${fmtNum(rd.pat, u)} · OCF ${fmtNum(rd.ocf, u)} (OCF/PAT ${rd.ocf_to_pat_pct ?? "N/A"}%) · Jurisdiction: ${reportData.tax_jurisdiction || "N/A"}`;
+      const denomLine = `EV Components: MCap ${fmtNum(rd.market_cap, u)} + Debt ${fmtNum(rd.debt, u)} - Cash ${fmtNum(rd.cash, u)} = EV ${fmtNum(rd.ev, u)} · EBITDA ${fmtNum(rd.ebitda, u)} · OCF ${fmtNum(rd.ocf, u)} / PAT ${fmtNum(rd.pat, u)} (${rd.ocf_to_pat_pct ?? "N/A"}%) · Jurisdiction: ${reportData.tax_jurisdiction || "N/A"}`;
 
       document.getElementById("docView").innerHTML = `
         <div class="doc-kicker">${reportData.fiscal_period || "Annual Report Analysis"} &nbsp;·&nbsp; ${kickerRisk}</div>
@@ -511,6 +515,7 @@
           ${reportData.symbol ? `<button class="secondary" onclick="toggleWatchlist('${reportData.symbol}')">${isWatched(reportData.symbol) ? "★ Saved" : "☆ Save to Watchlist"}</button>` : ""}
         </div>
         <p class="doc-body">${reportData.summary || ""}</p>
+        ${warnHtml}
         ${trapBanner}
 
         <div id="livePriceBanner" style="display:none;background:var(--surface);border:1px solid var(--border);padding:12px 16px;margin-bottom:14px;justify-content:space-between;align-items:center;">
@@ -581,7 +586,7 @@
         <div class="metrics-grid">
           ${card("Altman Z-Score", fmt(f.altman_z), f.altman_zone || "Inputs: WC/TA, RE/TA, EBIT/TA, MVE/TL, S/TA")}
           ${card("Beneish M-Score", fmt(f.beneish_m), f.beneish_zone || "Inputs: DSRI, GMI, AQI, SGI, DEPI")}
-          ${card("Piotroski F-Score", f.piotroski_max ? `${f.piotroski_f} / ${f.piotroski_max}` : "N/A", "9-point signal check")}
+          ${card("Piotroski F-Score", f.piotroski_max ? `${f.piotroski_f} / ${f.piotroski_max}` : "N/A", "8-point signal check")}
           ${card("OCF / PAT", fmt(s.ocf_to_pat_pct, "%"), `OCF ${fmtNum(rd.ocf, u)} / PAT ${fmtNum(rd.pat, u)}`)}
         </div>
         <div class="doc-meta-strip">${denomLine}</div>
@@ -777,7 +782,7 @@
           options: { responsive: true, interaction: { mode: "index", intersect: false }, plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true } } }
         }));
       } else {
-        showEmptyChart("barChart", "Revenue vs. Net Profit series not reported in feed");
+        showEmptyChart("barChart", "No series in feed: Revenue vs. Net Profit");
       }
 
       const mix = reportData.revenue_mix || {};
@@ -789,7 +794,7 @@
           options: { responsive: true, plugins: { legend: { position: "bottom" } } }
         }));
       } else {
-        showEmptyChart("pieChart", "Revenue split series not reported in feed");
+        showEmptyChart("pieChart", "No series in feed: Revenue Split");
       }
 
       const cb = reportData.math_engine?.cash_bridge || {};
@@ -801,7 +806,7 @@
           options: { responsive: true, plugins: { legend: { display: false } } }
         }));
       } else {
-        showEmptyChart("bridgeChart", "Cash flow bridge series not reported in feed");
+        showEmptyChart("bridgeChart", "No series in feed: Cash Flow Bridge");
       }
 
       const dw = reportData.math_engine?.debt_wall || {};
@@ -1184,7 +1189,9 @@
 
     function recalcDCF() {
       const out = document.getElementById("dcfOutput");
-      const fcf = reportData?.math_engine?.valuation?.fcf;
+      const v = reportData?.math_engine?.valuation || {};
+      const rd = reportData?.raw_denominators || {};
+      const fcf = v.fcf;
       if (!out || !fcf || fcf <= 0) return;
 
       const g = parseFloat(document.getElementById("dcfGrowth").value) / 100;
@@ -1236,7 +1243,7 @@
           ${perShare ? `<div><strong>Implied Price:</strong> ${ccyPrefix}${perShare.toFixed(2)}${ccySuffix}${upside ? ` (${upside > 0 ? "+" : ""}${upside}%)` : ""}</div>` : ""}
         </div>
         <div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted);">
-          Bridge: EV ${fmtNum(totalEv, unit)} − Debt ${fmtNum(debt, unit)} + Cash ${fmtNum(cash, unit)} = Equity ${fmtNum(equityVal, unit)} ÷ ${sharesLabel} shares · FX/Fetch: ${reportData.fx_timestamp_ist || "N/A"}
+          FCF Basis: OCF ${fmtNum(rd.ocf, unit)} − Capex ${fmtNum(rd.capex, unit)} = ${fmtNum(fcf, unit)} · TV Formula: FCF5×(1+g)÷(WACC−g) · Bridge: EV ${fmtNum(totalEv, unit)} − Debt ${fmtNum(debt, unit)} + Cash ${fmtNum(cash, unit)} = Equity ${fmtNum(equityVal, unit)} ÷ ${sharesLabel} shares · FX/Fetch: ${reportData.fx_timestamp_ist || "N/A"}
         </div>`;
     }
 
