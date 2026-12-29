@@ -105,7 +105,7 @@
 
     .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
     .chart-card { background: var(--surface); border: 1px solid var(--border); padding: 14px; }
-    .chart-card canvas { max-height: 210px; }
+    .chart-card canvas { max-height: 220px; }
     .chart-empty { font-size: 11.5px; color: var(--muted); padding: 28px 0; text-align: center; }
 
     .math-alert { background: var(--high-bg); border: 1px solid #fecaca; color: var(--high); padding: 10px 14px; font-size: 12.5px; margin-bottom: 14px; }
@@ -156,7 +156,7 @@
     </div>
     <div class="actions">
       <div style="position:relative;">
-        <input id="tickerInput" type="text" autocomplete="off" placeholder="Search 1 or 2-3 tickers (e.g. TCS.BO, INFY.NS)" style="padding:6px 10px;font-size:12px;border:1px solid var(--border);border-radius:4px;width:240px;" oninput="handleSuggest(this.value)" onkeydown="if(event.key==='Enter') searchCompany()" />
+        <input id="tickerInput" type="text" autocomplete="off" placeholder="Search 1 or 2-3 tickers (e.g. TCS.BO, INFY.NS)" style="padding:6px 10px;font-size:12px;border:1px solid var(--border);border-radius:4px;width:230px;" oninput="handleSuggest(this.value)" onkeydown="if(event.key==='Enter') searchCompany()" />
         <div id="suggestBox" style="display:none;position:absolute;top:34px;left:0;width:290px;background:#fff;border:1px solid var(--border);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,0.08);z-index:99;max-height:240px;overflow-y:auto;"></div>
       </div>
       <button class="secondary" onclick="searchCompany()">Search</button>
@@ -237,7 +237,11 @@
     let selectedYears = 5;
     let currentSymbol = null;
     let livePriceTimer = null;
+    let liveChartTimer = null;
     let stockChartInstance = null;
+    let stockChartMode = "line";
+    let lastStockPeriod = "max";
+    let lastStockData = null;
     let watchlist = JSON.parse(localStorage.getItem("redline_watchlist") || "[]");
     let reportData = null;
 
@@ -265,7 +269,9 @@
 
     function clearCompany() {
       currentSymbol = null;
+      lastStockData = null;
       if (livePriceTimer) { clearInterval(livePriceTimer); livePriceTimer = null; }
+      if (liveChartTimer) { clearInterval(liveChartTimer); liveChartTimer = null; }
       if (stockChartInstance) { stockChartInstance.destroy(); stockChartInstance = null; }
       document.getElementById("tickerInput").value = "";
       document.getElementById("clearCompanyBtn").style.display = "none";
@@ -468,16 +474,21 @@
         <div class="chart-card" id="stockHistoryCard" style="margin-bottom:14px;display:none;">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
             <div class="doc-label" style="margin:0;">Stock Price History — Split-Adjusted Close <span id="stockSinceLabel" style="font-weight:400;"></span></div>
-            <div style="display:flex;gap:4px;">
-              <span class="chip" onclick="loadStockHistory('1mo')">1M</span>
-              <span class="chip" onclick="loadStockHistory('6mo')">6M</span>
-              <span class="chip" onclick="loadStockHistory('1y')">1Y</span>
-              <span class="chip" onclick="loadStockHistory('3y')">3Y</span>
-              <span class="chip" onclick="loadStockHistory('5y')">5Y</span>
-              <span class="chip active" onclick="loadStockHistory('max')">MAX (IPO)</span>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+              <span class="chip" data-period="live" onclick="loadStockHistory('live', this)" style="color:var(--high);font-weight:600;">● LIVE</span>
+              <span class="chip" data-period="1d" onclick="loadStockHistory('1d', this)">1D</span>
+              <span class="chip" data-period="1mo" onclick="loadStockHistory('1mo', this)">1M</span>
+              <span class="chip" data-period="6mo" onclick="loadStockHistory('6mo', this)">6M</span>
+              <span class="chip" data-period="1y" onclick="loadStockHistory('1y', this)">1Y</span>
+              <span class="chip" data-period="3y" onclick="loadStockHistory('3y', this)">3Y</span>
+              <span class="chip" data-period="5y" onclick="loadStockHistory('5y', this)">5Y</span>
+              <span class="chip active" data-period="max" onclick="loadStockHistory('max', this)">MAX (IPO)</span>
+              <span style="width:1px;height:14px;background:var(--border);margin:0 2px;"></span>
+              <span class="chip active" id="modeLineBtn" onclick="setChartMode('line')">Line</span>
+              <span class="chip" id="modeCandleBtn" onclick="setChartMode('candle')">Candles</span>
             </div>
           </div>
-          <canvas id="stockChart" style="max-height:220px;"></canvas>
+          <canvas id="stockChart" style="max-height:240px;cursor:crosshair;"></canvas>
         </div>
 
         <div class="metrics-grid">${(reportData.key_metrics || []).map(x => card(x.label, x.value, x.change || "")).join("")}</div>
@@ -538,6 +549,13 @@
 
       renderCharts();
       recalcDCF();
+    }
+
+    function setChartMode(mode) {
+      stockChartMode = mode;
+      document.getElementById("modeLineBtn")?.classList.toggle("active", mode === "line");
+      document.getElementById("modeCandleBtn")?.classList.toggle("active", mode === "candle");
+      if (lastStockData) drawStockChart(lastStockData);
     }
 
     function showDiffView() {
@@ -672,7 +690,7 @@
         charts.push(new Chart(barCtx, {
           type: "bar",
           data: { labels: bars.labels, datasets: [{ label: "Revenue", data: bars.revenue || [], backgroundColor: "#0f172a" }, { label: "Net Profit", data: bars.profit || [], backgroundColor: "#991b1b" }] },
-          options: { responsive: true, plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true } } }
+          options: { responsive: true, interaction: { mode: "index", intersect: false }, plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true } } }
         }));
       } else {
         showEmptyChart("barChart");
@@ -888,42 +906,100 @@
       } catch {}
     }
 
-    async function loadStockHistory(period = "max") {
+    async function loadStockHistory(period = "max", el = null) {
       if (!currentSymbol) return;
+      lastStockPeriod = period;
       const cardEl = document.getElementById("stockHistoryCard");
       if (cardEl) cardEl.style.display = "block";
+
+      if (el) {
+        cardEl.querySelectorAll("[data-period]").forEach(c => c.classList.remove("active"));
+        el.classList.add("active");
+      }
+
+      if (liveChartTimer) { clearInterval(liveChartTimer); liveChartTimer = null; }
+      if (period === "live") {
+        liveChartTimer = setInterval(() => loadStockHistory("live"), 15000);
+      }
+
       try {
         const res = await fetch(`${API_BASE}/stock-history?symbol=${encodeURIComponent(currentSymbol)}&period=${period}`);
         const data = await res.json();
         if (!data.labels?.length) return;
+        lastStockData = data;
         const lbl = document.getElementById("stockSinceLabel");
         if (lbl && data.first_date) lbl.textContent = `(Since ${data.first_date})`;
-
-        if (stockChartInstance) stockChartInstance.destroy();
-        const ctx = document.getElementById("stockChart")?.getContext("2d");
-        if (ctx) {
-          stockChartInstance = new Chart(ctx, {
-            type: "line",
-            data: {
-              labels: data.labels,
-              datasets: [{
-                label: `${currentSymbol} Close`,
-                data: data.prices,
-                borderColor: "#0f172a",
-                borderWidth: 1.8,
-                pointRadius: 0,
-                fill: false,
-                tension: 0.1
-              }]
-            },
-            options: {
-              responsive: true,
-              plugins: { legend: { display: false } },
-              scales: { x: { ticks: { maxTicksLimit: 8 } } }
-            }
-          });
-        }
+        drawStockChart(data);
       } catch {}
+    }
+
+    function drawStockChart(data) {
+      if (stockChartInstance) stockChartInstance.destroy();
+      const ctx = document.getElementById("stockChart")?.getContext("2d");
+      if (!ctx) return;
+
+      const isCandle = stockChartMode === "candle" && data.ohlc?.length;
+      const datasets = isCandle
+        ? [
+            {
+              label: "High / Low Wick",
+              type: "bar",
+              data: data.ohlc.map(x => [x.l, x.h]),
+              backgroundColor: data.ohlc.map(x => x.c >= x.o ? "#166534" : "#991b1b"),
+              barPercentage: 0.18,
+              categoryPercentage: 0.9,
+              grouped: false
+            },
+            {
+              label: `${currentSymbol} OHLC`,
+              type: "bar",
+              data: data.ohlc.map(x => [Math.min(x.o, x.c), Math.max(x.o, x.c)]),
+              backgroundColor: data.ohlc.map(x => x.c >= x.o ? "#166534" : "#991b1b"),
+              barPercentage: 0.72,
+              categoryPercentage: 0.9,
+              grouped: false
+            }
+          ]
+        : [{
+            label: `${currentSymbol} Close`,
+            data: data.prices,
+            borderColor: "#0f172a",
+            borderWidth: 1.8,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            fill: false,
+            tension: 0.1
+          }];
+
+      stockChartInstance = new Chart(ctx, {
+        type: isCandle ? "bar" : "line",
+        data: { labels: data.labels, datasets },
+        options: {
+          responsive: true,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              enabled: true,
+              mode: "index",
+              intersect: false,
+              callbacks: {
+                title: (items) => items[0]?.label || "",
+                label: (item) => {
+                  const i = item.dataIndex;
+                  if (isCandle) {
+                    if (item.datasetIndex !== 1) return null;
+                    const x = data.ohlc[i];
+                    return `O: ₹${x.o}  H: ₹${x.h}  L: ₹${x.l}  C: ₹${x.c}`;
+                  }
+                  return `Price: ₹${data.prices[i]}`;
+                }
+              }
+            }
+          },
+          scales: { x: { ticks: { maxTicksLimit: 8 } } }
+        }
+      });
     }
 
     function isWatched(sym) { return watchlist.includes(sym); }
