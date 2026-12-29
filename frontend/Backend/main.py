@@ -50,6 +50,7 @@ Analyze the provided annual report / earnings call excerpts.
 Extract raw numeric values in a single consistent unit (prefer INR Crore) inside "raw_financials" so our Python engine can run exact Altman Z-Score, Beneish M-Score, Piotroski F-Score, Tax Forensics, DuPont, CCC, WACC, Governance, and Debt Maturity formulas.
 Also extract Operational KPIs (non-financial unit economics like store count, orders, ARPU, capacity utilization) and Management Tone & Evasion metrics.
 NEVER invent a number—use null if not explicitly present in the excerpts.
+Take financial values from the CONSOLIDATED financial statements when they are present; use standalone figures only if there are no consolidated ones.
 
 Return ONLY valid JSON with this exact structure:
 {
@@ -805,7 +806,7 @@ Return ONLY a valid JSON object mapping each exact question string to its concis
 Questions: {json.dumps(q_list)}
 
 EXCERPT:
-{excerpt[:20000]}
+{excerpt[:120000]}
 """
     res = client.models.generate_content(
         model="gemini-3.5-flash-lite",
@@ -831,7 +832,7 @@ async def chat_with_filing(req: ChatRequest, x_session_id: str = Header("")):
 You are a senior equity research analyst. Answer strictly from the excerpts below. Cite page numbers when possible.
 
 FILING EXCERPTS:
-{context[:30000]}
+{context[:400000]}
 
 USER QUESTION:
 {req.question}
