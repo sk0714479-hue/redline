@@ -25,21 +25,21 @@
     }
     header {
       height: 52px; border-bottom: 1px solid var(--border); background: var(--surface);
-      padding: 0 18px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+      padding: 0 18px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 10px;
     }
-    .brand { display: flex; align-items: baseline; gap: 10px; }
+    .brand { display: flex; align-items: baseline; gap: 10px; flex-shrink: 0; }
     .brand h1 { font-family: 'Newsreader', serif; font-size: 20px; font-weight: 600; }
     .brand span { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
-    .actions { display: flex; align-items: center; gap: 6px; }
+    .actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
     .file-label, button.secondary {
       font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 500;
       padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px;
-      cursor: pointer; background: var(--bg); color: var(--text);
+      cursor: pointer; background: var(--bg); color: var(--text); white-space: nowrap;
     }
     #pdfInput { display: none; }
     button.primary {
       font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 500;
-      background: var(--accent); color: #fff; border: none; padding: 7px 13px; border-radius: 4px; cursor: pointer;
+      background: var(--accent); color: #fff; border: none; padding: 7px 13px; border-radius: 4px; cursor: pointer; white-space: nowrap;
     }
     main { display: grid; grid-template-columns: 290px 1fr; flex: 1; overflow: hidden; }
     aside {
@@ -49,7 +49,7 @@
     .sidebar-head {
       padding: 10px 14px; border-bottom: 1px solid var(--border);
       font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--muted);
-      text-transform: uppercase; display: flex; justify-content: space-between;
+      text-transform: uppercase; display: flex; justify-content: space-between; gap: 6px;
     }
     .nav-btn {
       font-weight: 500; font-size: 12.5px; border-bottom: 1px solid var(--border);
@@ -156,14 +156,16 @@
     </div>
     <div class="actions">
       <div style="position:relative;">
-        <input id="tickerInput" type="text" autocomplete="off" placeholder="Search company (type a letter…)" style="padding:6px 10px;font-size:12px;border:1px solid var(--border);border-radius:4px;width:230px;" oninput="handleSuggest(this.value)" onkeydown="if(event.key==='Enter') searchCompany()" />
+        <input id="tickerInput" type="text" autocomplete="off" placeholder="Search 1 or 2-3 tickers (e.g. TCS.BO, INFY.NS)" style="padding:6px 10px;font-size:12px;border:1px solid var(--border);border-radius:4px;width:240px;" oninput="handleSuggest(this.value)" onkeydown="if(event.key==='Enter') searchCompany()" />
         <div id="suggestBox" style="display:none;position:absolute;top:34px;left:0;width:290px;background:#fff;border:1px solid var(--border);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,0.08);z-index:99;max-height:240px;overflow-y:auto;"></div>
       </div>
       <button class="secondary" onclick="searchCompany()">Search</button>
+      <button class="secondary" id="clearCompanyBtn" onclick="clearCompany()" title="Remove selected company" style="display:none;color:var(--high);">✕ Company</button>
       <button class="secondary" onclick="exportExcel()">Export Excel</button>
       <button class="secondary" onclick="togglePdfPane()">Split PDF</button>
       <button class="secondary" onclick="window.print()">Download Brief</button>
       <label class="file-label" for="pdfInput" id="fileLabel">Choose 1+ PDFs</label>
+      <button class="secondary" id="clearPdfBtn" onclick="clearPdf()" title="Remove selected PDF(s)" style="display:none;color:var(--high);">✕ PDF</button>
       <input type="file" id="pdfInput" accept=".pdf" multiple />
       <button class="primary" onclick="analyze()">Run Audit</button>
     </div>
@@ -241,7 +243,10 @@
 
     document.getElementById("pdfInput").addEventListener("change", (e) => {
       const files = e.target.files;
-      document.getElementById("fileLabel").textContent = files.length === 1 ? (files[0].name.length > 20 ? files[0].name.slice(0, 18) + "…" : files[0].name) : `${files.length} PDFs Selected`;
+      document.getElementById("fileLabel").textContent = files.length === 1
+        ? (files[0].name.length > 20 ? files[0].name.slice(0, 18) + "…" : files[0].name)
+        : (files.length > 1 ? `${files.length} PDFs Selected` : "Choose 1+ PDFs");
+      document.getElementById("clearPdfBtn").style.display = files.length > 0 ? "inline-block" : "none";
       if (files.length > 0) {
         if (currentPdfUrl) URL.revokeObjectURL(currentPdfUrl);
         currentPdfUrl = URL.createObjectURL(files[0]);
@@ -257,6 +262,40 @@
     });
 
     function togglePdfPane() { document.getElementById("pdfPane").classList.toggle("open"); }
+
+    function clearCompany() {
+      currentSymbol = null;
+      if (livePriceTimer) { clearInterval(livePriceTimer); livePriceTimer = null; }
+      if (stockChartInstance) { stockChartInstance.destroy(); stockChartInstance = null; }
+      document.getElementById("tickerInput").value = "";
+      document.getElementById("clearCompanyBtn").style.display = "none";
+      const box = document.getElementById("suggestBox");
+      if (box) box.style.display = "none";
+      reportData = null;
+      document.getElementById("statusText").textContent = "Idle";
+      renderSidebar();
+      showOverview();
+    }
+
+    function clearPdf() {
+      const input = document.getElementById("pdfInput");
+      input.value = "";
+      document.getElementById("fileLabel").textContent = "Choose 1+ PDFs";
+      document.getElementById("clearPdfBtn").style.display = "none";
+      if (currentPdfUrl) {
+        URL.revokeObjectURL(currentPdfUrl);
+        currentPdfUrl = null;
+      }
+      document.getElementById("pdfFrame").src = "";
+      document.getElementById("pdfPane").classList.remove("open");
+      if (reportData && reportData.source !== "ticker") {
+        reportData = null;
+        document.getElementById("statusText").textContent = "Idle";
+        renderSidebar();
+        showOverview();
+      }
+    }
+
     function jumpToPdfPage(pageNum) {
       if (!currentPdfUrl || !pageNum) return;
       document.getElementById("pdfPane").classList.add("open");
@@ -340,7 +379,7 @@
           <div style="max-width:600px;margin:70px auto;text-align:center;">
             <div class="doc-kicker">Institutional Filing, Tax & Peer Workbench</div>
             <h2 class="doc-title" style="font-size:32px;margin-bottom:12px;">Welcome to Redline</h2>
-            <p class="doc-body">Search any global stock ticker above (e.g., <strong>TCS.NS</strong>, <strong>INFY.NS</strong>, <strong>AAPL</strong>) or upload an Annual Report PDF and click <strong>Run Audit</strong> to begin.</p>
+            <p class="doc-body">Search <strong>1 ticker</strong> (e.g., <strong>TCS.BO</strong>), compare <strong>2–3 tickers</strong> with commas (e.g., <strong>TCS.BO, INFY.NS</strong>), or upload an Annual Report PDF and click <strong>Run Audit</strong>.</p>
           </div>`;
         return;
       }
@@ -754,7 +793,7 @@
     function handleSuggest(val) {
       clearTimeout(suggestTimer);
       const box = document.getElementById("suggestBox");
-      if (!val || val.trim().length < 1) { box.style.display = "none"; return; }
+      if (!val || val.trim().length < 1 || val.includes(",")) { box.style.display = "none"; return; }
       suggestTimer = setTimeout(async () => {
         try {
           const res = await fetch(`${API_BASE}/suggest?q=${encodeURIComponent(val.trim())}`);
@@ -785,7 +824,18 @@
 
     async function searchCompany(overrideQuery) {
       const q = (overrideQuery || document.getElementById("tickerInput").value).trim();
-      if (!q) return alert("Enter a company name or ticker like TCS, Toyota, LVMH, or Apple.");
+      if (!q) return alert("Enter a company name or ticker like TCS.BO, or 2-3 comma-separated tickers to compare.");
+
+      if (q.includes(",")) {
+        document.getElementById("clearCompanyBtn").style.display = "inline-block";
+        const box = document.getElementById("suggestBox");
+        if (box) box.style.display = "none";
+        showCompareView();
+        document.getElementById("compareInput").value = q;
+        runTickerCompare();
+        return;
+      }
+
       document.getElementById("statusText").textContent = "Fetching…";
       document.getElementById("sidebarTitle").textContent = q;
       const box = document.getElementById("suggestBox");
@@ -799,6 +849,7 @@
           return alert(data.error);
         }
         reportData = data;
+        document.getElementById("clearCompanyBtn").style.display = "inline-block";
         document.getElementById("sidebarTitle").textContent = data.company_name;
         document.getElementById("statusText").textContent = "Auto-Fetched";
         renderSidebar();
@@ -833,6 +884,7 @@
         const up = data.change >= 0;
         chgEl.style.color = up ? "var(--ok)" : "var(--high)";
         chgEl.textContent = `${up ? "▲ +" : "▼ "}${data.change} (${up ? "+" : ""}${data.change_pct}%)`;
+        recalcDCF();
       } catch {}
     }
 
@@ -934,7 +986,7 @@
           <div><strong>PV of 5Y FCF:</strong> ${fmtNum(pvSum, unit)}</div>
           <div><strong>PV of Terminal:</strong> ${fmtNum(pvTv, unit)}</div>
           <div><strong>Intrinsic EV:</strong> ${fmtNum(totalEv, unit)}</div>
-          ${perShare ? `<div><strong>Implied Price:</strong> ${unit.includes("₹") ? "₹" : ""}${perShare.toFixed(0)}${upside ? ` (${upside > 0 ? "+" : ""}${upside}%)` : ""}</div>` : ""}
+          ${perShare ? `<div><strong>Implied Price:</strong> ${unit.includes("₹") ? "₹" : ""}${Math.round(perShare).toLocaleString(unit.includes("₹") ? "en-IN" : "en-US")}${upside ? ` (${upside > 0 ? "+" : ""}${upside}%)` : ""}</div>` : ""}
         </div>`;
     }
 
