@@ -171,31 +171,49 @@ def get_live_price(symbol: str):
 @app.get("/stock-history")
 def get_stock_history(symbol: str, period: str = "max"):
   """
-  Returns split-adjusted historical closing prices from listing/IPO (period='max')
-  or any range: '1mo', '6mo', '1y', '2y', '3y', '5y', '10y', 'max'.
+  Returns split-adjusted OHLC + close prices for:
+  'live', '1d', '1mo', '6mo', '1y', '2y', '3y', '5y', '10y', 'max'.
   """
-  allowed = {"1mo", "6mo", "1y", "2y", "3y", "5y", "10y", "max"}
-  p = period.lower() if period.lower() in allowed else "max"
+  p = period.lower()
+  if p in ("live", "1d"):
+    yf_period = "1d"
+    yf_interval = "1m" if p == "live" else "5m"
+    date_fmt = "%H:%M"
+  elif p in ("1mo", "6mo", "1y", "2y", "3y", "5y", "10y", "max"):
+    yf_period, yf_interval, date_fmt = p, "1d", "%Y-%m-%d"
+  else:
+    yf_period, yf_interval, date_fmt = "max", "1d", "%Y-%m-%d"
+
   try:
     t = yf.Ticker(symbol.strip().upper())
-    hist = t.history(period=p)
+    hist = t.history(period=yf_period, interval=yf_interval)
     if hist is None or hist.empty:
-      return {"labels": [], "prices": [], "first_date": None}
+      return {"labels": [], "prices": [], "ohlc": [], "first_date": None}
 
     step = max(1, len(hist) // 180)
     sampled = hist.iloc[::step]
-    labels = [d.strftime("%Y-%m-%d") for d in sampled.index]
+    labels = [d.strftime(date_fmt) for d in sampled.index]
     prices = [round(float(v), 2) for v in sampled["Close"]]
+    ohlc = [
+        {
+            "o": round(float(row["Open"]), 2),
+            "h": round(float(row["High"]), 2),
+            "l": round(float(row["Low"]), 2),
+            "c": round(float(row["Close"]), 2),
+        }
+        for _, row in sampled.iterrows()
+    ]
     return {
         "symbol": symbol.strip().upper(),
         "period": p,
         "first_date": hist.index[0].strftime("%Y-%m-%d"),
-        "latest_date": hist.index[-1].strftime("%Y-%m-%d"),
+        "latest_date": hist.index[-1].strftime("%Y-%m-%d %H:%M" if p in ("live", "1d") else "%Y-%m-%d"),
         "labels": labels,
         "prices": prices,
+        "ohlc": ohlc,
     }
   except Exception:
-    return {"labels": [], "prices": [], "first_date": None}
+    return {"labels": [], "prices": [], "ohlc": [], "first_date": None}
 
 
 @app.get("/company-search")
@@ -338,7 +356,6 @@ def company_search(query: str, years_limit: int = 5):
   if trailing_pe is None and mcap_scaled and latest_pat and latest_pat > 0:
     trailing_pe = round(mcap_scaled / latest_pat, 2)
 
-  # Clean display name so "TCS.BO (TCS.BO)" never repeats
   raw_name = info.get("longName") or info.get("shortName") or ""
   display_name = (
       f"{raw_name} ({chosen})"
