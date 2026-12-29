@@ -156,6 +156,17 @@ def _format_unit_val(val, unit: str):
   return f"{txt} {unit}"
 
 
+def _prefer_indian_listing(raw_q: str, candidates: list[str]) -> list[str]:
+  q = raw_q.strip().upper()
+  if "." in q:
+    return candidates
+  prioritized = [f"{q}.NS", f"{q}.BO"]
+  for sym in candidates:
+    if sym not in prioritized:
+      prioritized.append(sym)
+  return prioritized
+
+
 @app.get("/")
 def health_check():
   return {"status": "ok"}
@@ -283,6 +294,8 @@ def company_search(query: str, years_limit: int = 5):
       if c not in candidates:
         candidates.append(c)
 
+  candidates = _prefer_indian_listing(raw_q, candidates)
+
   ticker = None
   info = {}
   chosen = raw_q.upper()
@@ -406,6 +419,7 @@ def company_search(query: str, years_limit: int = 5):
   latest_tax = last(s_tax)
   latest_ebitda = last(s_ebitda)
   latest_ocf = last(s_ocf)
+  latest_capex_raw = last(s_capex)
   latest_debt = last(s_debt) or 0
   latest_cash = last(s_cash) or 0
   latest_depr = last(s_depr) if last(s_depr) is not None else last(s_depr_cf)
@@ -433,6 +447,7 @@ def company_search(query: str, years_limit: int = 5):
 
   mcap_scaled = round(raw_mcap / divisor, 4) if raw_mcap else None
   trailing_pe = _clean_val(get_meta("trailingPE"))
+  eps_ttm = _clean_val(get_meta("epsTrailingTwelveMonths"))
   if trailing_pe is None and mcap_scaled and latest_pat and latest_pat > 0:
     trailing_pe = round(mcap_scaled / latest_pat, 2)
 
@@ -478,7 +493,7 @@ def company_search(query: str, years_limit: int = 5):
           "interest_expense": abs(last(s_int)) if last(s_int) is not None else None,
           "depreciation": abs(latest_depr) if latest_depr is not None else None,
           "operating_cash_flow": latest_ocf,
-          "capex": abs(last(s_capex)) if last(s_capex) is not None else 0,
+          "capex": abs(latest_capex_raw) if latest_capex_raw is not None else 0,
           "total_assets": last(s_assets),
           "current_assets": last(s_ca),
           "current_liabilities": last(s_cl),
@@ -512,20 +527,43 @@ def company_search(query: str, years_limit: int = 5):
   }
 
   math_out = compute_all_finance_math(raw_financials)
-  if isinstance(math_out, dict) and isinstance(math_out.get("tax"), dict):
-    math_out["tax"]["statutory_tax_rate_pct"] = statutory_tax_pct
-    if latest_pbt and latest_tax is not None and latest_pbt != 0:
-      etr = (latest_tax / latest_pbt) * 100
-      math_out["tax"]["effective_tax_rate_pct"] = round(etr, 2)
-      math_out["tax"]["etr_gap_bps"] = round((etr - statutory_tax_pct) * 100, 0)
+  if isinstance(math_out, dict):
+    if isinstance(math_out.get("tax"), dict):
+      math_out["tax"]["statutory_tax_rate_pct"] = statutory_tax_pct
+      if latest_pbt and latest_tax is not None and latest_pbt != 0:
+        etr = (latest_tax / latest_pbt) * 100
+        math_out["tax"]["effective_tax_rate_pct"] = round(etr, 2)
+        math_out["tax"]["etr_gap_bps"] = round((etr - statutory_tax_pct) * 100, 0)
+    if latest_ocf is not None and latest_pat and latest_pat != 0:
+      if isinstance(math_out.get("solvency"), dict):
+        math_out["solvency"]["ocf_to_pat_pct"] = round((latest_ocf / latest_pat) * 100, 2)
 
   ev_est = (mcap_scaled or 0) + latest_debt - latest_cash
-  ocf_to_pat = round((latest_ocf / latest_pat) * 100, 1) if (latest_ocf is not None and latest_pat) else None
+  ocf_to_pat = round((latest_ocf / latest_pat) * 100, 2) if (latest_ocf is not None and latest_pat) else None
+
+  missing_fields = [
+      name
+      for name, present in [
+          ("Sector", sector_val != "N/A"),
+          ("Forward P/E", fwd_pe_val is not None),
+          ("Dividend Yield", bool(div_yield_raw)),
+          ("Cash Tax Paid", raw_financials["current"]["cash_tax_paid"] is not None),
+      ]
+      if not present
+  ]
+  coverage_warning = (
+      f"Incomplete API feed ({chosen}): missing {', '.join(missing_fields)}. "
+      "Upload Annual Report PDF & Run Audit for filing-verified figures."
+      if missing_fields
+      else None
+  )
 
   now_ist = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
 
   return {
       "source": "ticker",
+      "audit_badge": "Yahoo Finance (yfinance) · Unaudited API",
+      "coverage_warning": coverage_warning,
       "currency": currency,
       "data_provider": "Yahoo Finance (yfinance)",
       "tax_jurisdiction": tax_jurisdiction,
@@ -534,13 +572,18 @@ def company_search(query: str, years_limit: int = 5):
       "fy_end_date": fy_end_date or "N/A",
       "basis": f"Consolidated · {unit}",
       "shares_outstanding": shares_out,
+      "eps_ttm": eps_ttm,
       "cash_latest": latest_cash,
       "debt_latest": latest_debt,
       "raw_denominators": {
-          "ev": round(ev_est, 2) if mcap_scaled else None,
-          "ebitda": latest_ebitda,
-          "pat": latest_pat,
-          "ocf": latest_ocf,
+          "market_cap": round(mcap_scaled, 2) if mcap_scaled is not None else None,
+          "debt": round(latest_debt, 2),
+          "cash": round(latest_cash, 2),
+          "ev": round(ev_est, 2) if mcap_scaled is not None else None,
+          "ebitda": round(latest_ebitda, 2) if latest_ebitda is not None else None,
+          "pat": round(latest_pat, 2) if latest_pat is not None else None,
+          "ocf": round(latest_ocf, 2) if latest_ocf is not None else None,
+          "capex": round(abs(latest_capex_raw), 2) if latest_capex_raw is not None else 0.0,
           "ocf_to_pat_pct": ocf_to_pat,
           "shares_unit": round(shares_out / divisor, 2) if shares_out else None,
       },
@@ -556,7 +599,7 @@ def company_search(query: str, years_limit: int = 5):
       "operational_kpis": [
           {"label": "Sector", "value": sector_val, "note": industry_val or "Not reported in feed"},
           {"label": "Market Cap", "value": _format_unit_val(mcap_scaled, unit), "note": f"Price: {round(float(live_price), 2) if live_price else 'N/A'} {currency}"},
-          {"label": "Trailing P/E", "value": round(float(trailing_pe), 2) if trailing_pe is not None else "N/A", "note": f"Forward P/E: {round(float(fwd_pe_val), 2) if fwd_pe_val is not None else 'Not reported in feed'}"},
+          {"label": "Trailing P/E", "value": round(float(trailing_pe), 2) if trailing_pe is not None else "N/A", "note": f"TTM EPS: {eps_ttm if eps_ttm is not None else 'N/A'} · Fwd: {round(float(fwd_pe_val), 2) if fwd_pe_val is not None else 'N/A'}"},
           {"label": "Dividend Yield", "value": f"{round(float(div_yield_raw) * 100, 2)}%" if div_yield_raw else "Not reported in feed", "note": f"Beta: {round(float(beta_val), 2) if beta_val is not None else 'Not reported in feed'}"},
       ],
       "management_tone": {
@@ -687,6 +730,7 @@ async def analyze_pdfs(files: list[UploadFile] = File(...)):
   data["math_engine"] = compute_all_finance_math(raw_fin)
   data["fetched_at_ist"] = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
   data["data_provider"] = "Uploaded Annual Report PDF(s)"
+  data["audit_badge"] = "Filing-Verified (PDF Audit)"
   return data
 
 
