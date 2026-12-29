@@ -2,6 +2,9 @@ import difflib
 import json
 import math
 import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,6 +16,8 @@ from pydantic import BaseModel
 import yfinance as yf
 
 load_dotenv()
+
+IST = ZoneInfo("Asia/Kolkata")
 
 app = FastAPI()
 
@@ -163,6 +168,7 @@ def get_live_price(symbol: str):
         "change": round(float(change), 2),
         "change_pct": round(float(pct), 2),
         "currency": currency,
+        "as_of_ist": datetime.now(IST).strftime("%H:%M:%S IST"),
     }
   except Exception:
     return {"error": "Could not fetch live price"}
@@ -171,7 +177,7 @@ def get_live_price(symbol: str):
 @app.get("/stock-history")
 def get_stock_history(symbol: str, period: str = "max"):
   """
-  Returns split-adjusted OHLC + close prices for:
+  Returns split-adjusted OHLC + close prices converted to IST for intraday ranges:
   'live', '1d', '1mo', '6mo', '1y', '2y', '3y', '5y', '10y', 'max'.
   """
   p = period.lower()
@@ -190,9 +196,18 @@ def get_stock_history(symbol: str, period: str = "max"):
     if hist is None or hist.empty:
       return {"labels": [], "prices": [], "ohlc": [], "first_date": None}
 
+    idx = hist.index
+    if p in ("live", "1d"):
+      if getattr(idx, "tz", None) is None:
+        idx = idx.tz_localize("UTC").tz_convert(IST)
+      else:
+        idx = idx.tz_convert(IST)
+
     step = max(1, len(hist) // 180)
     sampled = hist.iloc[::step]
-    labels = [d.strftime(date_fmt) for d in sampled.index]
+    sampled_idx = idx[::step]
+
+    labels = [d.strftime(date_fmt) for d in sampled_idx]
     prices = [round(float(v), 2) for v in sampled["Close"]]
     ohlc = [
         {
@@ -206,8 +221,8 @@ def get_stock_history(symbol: str, period: str = "max"):
     return {
         "symbol": symbol.strip().upper(),
         "period": p,
-        "first_date": hist.index[0].strftime("%Y-%m-%d"),
-        "latest_date": hist.index[-1].strftime("%Y-%m-%d %H:%M" if p in ("live", "1d") else "%Y-%m-%d"),
+        "first_date": idx[0].strftime("%Y-%m-%d"),
+        "latest_date": idx[-1].strftime("%Y-%m-%d %H:%M IST" if p in ("live", "1d") else "%Y-%m-%d"),
         "labels": labels,
         "prices": prices,
         "ohlc": ohlc,
@@ -257,6 +272,26 @@ def company_search(query: str, years_limit: int = 5):
             "Try an exact ticker like TCS.NS, RELIANCE.NS, AAPL, or CSCO."
         )
     }
+
+  # Cross-listing fallback for missing .info metadata on .BO / .NS tickers
+  meta_fallback = {}
+  if not info.get("sector") or not info.get("dividendYield") or not info.get("beta"):
+    alt_sym = None
+    if chosen.endswith(".BO"):
+      alt_sym = chosen[:-3] + ".NS"
+    elif chosen.endswith(".NS"):
+      alt_sym = chosen[:-3] + ".BO"
+    if alt_sym:
+      try:
+        meta_fallback = yf.Ticker(alt_sym).info or {}
+      except Exception:
+        meta_fallback = {}
+
+  def get_meta(key, default=None):
+    val = info.get(key)
+    if val is None or val == "":
+      val = meta_fallback.get(key)
+    return val if val not in (None, "") else default
 
   fin = ticker.financials
   bs = ticker.balance_sheet
@@ -318,20 +353,21 @@ def company_search(query: str, years_limit: int = 5):
   # Cash Flow Statement
   s_ocf = scale(get_series(cf, ["Operating Cash Flow", "Total Cash From Operating Activities"]))
   s_capex = scale(get_series(cf, ["Capital Expenditure"]))
-  s_cash_tax = scale(get_series(cf, ["Taxes Paid", "Income Tax Paid Supplemental Data"]))
+  s_cash_tax = scale(get_series(cf, ["Taxes Paid", "Cash Taxes Paid", "Income Taxes Paid", "Income Tax Paid Supplemental Data", "Taxes Paid Supplemental Data"]))
   s_depr_cf = scale(get_series(cf, ["Depreciation And Amortization", "Depreciation"]))
 
   latest_rev = last(s_rev)
   latest_pat = last(s_pat)
   latest_pbt = last(s_pbt)
   latest_tax = last(s_tax)
-  latest_debt = last(s_debt)
+  latest_debt = last(s_debt) or 0
+  latest_cash = last(s_cash) or 0
   latest_depr = last(s_depr) if last(s_depr) is not None else last(s_depr_cf)
   prior_depr = last(s_depr, -2) if last(s_depr, -2) is not None else last(s_depr_cf, -2)
 
   # --- Fallback price, shares, market cap & P/E ---
   live_price = info.get("regularMarketPrice")
-  shares_out = info.get("sharesOutstanding")
+  shares_out = info.get("sharesOutstanding") or meta_fallback.get("sharesOutstanding")
   try:
     fi = ticker.fast_info
     if live_price is None:
@@ -347,21 +383,39 @@ def company_search(query: str, years_limit: int = 5):
     s_shares = get_series(bs, ["Ordinary Shares Number", "Share Issued"])
     shares_out = last(s_shares)
 
-  raw_mcap = info.get("marketCap")
+  raw_mcap = info.get("marketCap") or meta_fallback.get("marketCap")
   if not raw_mcap and live_price and shares_out:
     raw_mcap = float(live_price) * float(shares_out)
 
   mcap_scaled = round(raw_mcap / divisor, 2) if raw_mcap else None
-  trailing_pe = _clean_val(info.get("trailingPE"))
+  trailing_pe = _clean_val(get_meta("trailingPE"))
   if trailing_pe is None and mcap_scaled and latest_pat and latest_pat > 0:
     trailing_pe = round(mcap_scaled / latest_pat, 2)
 
-  raw_name = info.get("longName") or info.get("shortName") or ""
+  raw_name = get_meta("longName") or get_meta("shortName") or ""
   display_name = (
       f"{raw_name} ({chosen})"
       if raw_name and raw_name.upper() != chosen.upper()
       else chosen
   )
+
+  sector_val = get_meta("sector", "N/A")
+  industry_val = get_meta("industry", "")
+  fwd_pe_val = _clean_val(get_meta("forwardPE"))
+  div_yield_raw = get_meta("dividendYield")
+  beta_val = _clean_val(get_meta("beta"))
+
+  financial_table = [
+      {
+          "year": f"FY{y}",
+          "revenue": s_rev[i] if i < len(s_rev) else None,
+          "ebitda": s_ebitda[i] if i < len(s_ebitda) else None,
+          "pat": s_pat[i] if i < len(s_pat) else None,
+          "ocf": s_ocf[i] if i < len(s_ocf) else None,
+          "debt": s_debt[i] if i < len(s_debt) else None,
+      }
+      for i, y in enumerate(years)
+  ]
 
   raw_financials = {
       "unit": unit,
@@ -383,15 +437,15 @@ def company_search(query: str, years_limit: int = 5):
           "total_assets": last(s_assets),
           "current_assets": last(s_ca),
           "current_liabilities": last(s_cl),
-          "cash": last(s_cash) or 0,
+          "cash": latest_cash,
           "receivables": last(s_recv),
           "inventory": last(s_inv),
           "payables": last(s_pay),
           "ppe": last(s_ppe),
           "total_equity": last(s_eq),
           "retained_earnings": last(s_ret),
-          "total_debt": latest_debt or 0,
-          "long_term_debt": last(s_lt_debt) or (latest_debt or 0),
+          "total_debt": latest_debt,
+          "long_term_debt": last(s_lt_debt) or latest_debt,
           "total_liabilities": last(s_liab),
           "market_cap": mcap_scaled,
       },
@@ -414,20 +468,26 @@ def company_search(query: str, years_limit: int = 5):
 
   return {
       "source": "ticker",
+      "data_provider": "Yahoo Finance (yfinance)",
+      "fetched_at_ist": datetime.now(IST).strftime("%d %b %Y, %H:%M IST"),
+      "basis": f"Consolidated · {unit}",
       "shares_outstanding": shares_out,
+      "cash_latest": latest_cash,
+      "debt_latest": latest_debt,
       "symbol": chosen,
       "company_name": display_name,
       "fiscal_period": f"FY{years[0]} – FY{years[-1]}" if years else "Latest Available",
       "pbt_latest": latest_pbt,
-      "summary": info.get(
+      "financial_table": financial_table,
+      "summary": get_meta(
           "longBusinessSummary",
           "Auto-fetched financial overview across available fiscal years.",
       ),
       "operational_kpis": [
-          {"label": "Sector", "value": info.get("sector") or "N/A", "note": info.get("industry") or ""},
+          {"label": "Sector", "value": sector_val, "note": industry_val or "Not in API feed"},
           {"label": "Market Cap", "value": f"{mcap_scaled:,.0f} {unit}" if mcap_scaled else "N/A", "note": f"Price: {round(float(live_price), 2) if live_price else 'N/A'} {currency}"},
-          {"label": "Trailing P/E", "value": trailing_pe if trailing_pe is not None else "N/A", "note": f"Forward P/E: {_clean_val(info.get('forwardPE')) or 'N/A'}"},
-          {"label": "Dividend Yield", "value": f"{round(info.get('dividendYield', 0) * 100, 2)}%" if info.get("dividendYield") else "N/A", "note": f"Beta: {_clean_val(info.get('beta')) or 'N/A'}"},
+          {"label": "Trailing P/E", "value": trailing_pe if trailing_pe is not None else "N/A", "note": f"Forward P/E: {fwd_pe_val if fwd_pe_val is not None else 'N/A'}"},
+          {"label": "Dividend Yield", "value": f"{round(float(div_yield_raw) * 100, 2)}%" if div_yield_raw else "N/A", "note": f"Beta: {beta_val if beta_val is not None else 'N/A'}"},
       ],
       "management_tone": {
           "score": 50,
@@ -555,6 +615,8 @@ async def analyze_pdfs(files: list[UploadFile] = File(...)):
   data = json.loads(response.text)
   raw_fin = data.get("raw_financials", {})
   data["math_engine"] = compute_all_finance_math(raw_fin)
+  data["fetched_at_ist"] = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
+  data["data_provider"] = "Uploaded Annual Report PDF(s)"
   return data
 
 
