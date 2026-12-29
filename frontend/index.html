@@ -106,6 +106,7 @@
     .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
     .chart-card { background: var(--surface); border: 1px solid var(--border); padding: 14px; }
     .chart-card canvas { max-height: 210px; }
+    .chart-empty { font-size: 11.5px; color: var(--muted); padding: 28px 0; text-align: center; }
 
     .math-alert { background: var(--high-bg); border: 1px solid #fecaca; color: var(--high); padding: 10px 14px; font-size: 12.5px; margin-bottom: 14px; }
 
@@ -171,12 +172,12 @@
   <main>
     <aside>
       <div class="sidebar-head">
-        <span id="sidebarTitle">Sample Company</span>
-        <span id="statusText">Ready</span>
+        <span id="sidebarTitle">Redline Ready</span>
+        <span id="statusText">Idle</span>
       </div>
       <div class="nav-btn active" id="overviewBtn" onclick="showOverview()">
         <span>Overview, Tax & Math</span>
-        <span class="score-pill" id="riskScorePill">Risk: --</span>
+        <span class="score-pill" id="riskScorePill">No Data</span>
       </div>
       <div class="nav-btn" id="diffBtn" onclick="showDiffView()">
         <span>Redline Diff (2 PDFs)</span>
@@ -236,58 +237,7 @@
     let livePriceTimer = null;
     let stockChartInstance = null;
     let watchlist = JSON.parse(localStorage.getItem("redline_watchlist") || "[]");
-
-    let reportData = {
-      company_name: "Sample Manufacturing Ltd.",
-      fiscal_period: "FY23 – FY25",
-      summary: "Diversified industrial manufacturer with strong revenue expansion. Operating margins improved steadily, though overdue receivables and pending tax disputes warrant monitoring.",
-      operational_kpis: [
-        { label: "Active Plants", value: "14", note: "+2 YoY" },
-        { label: "Capacity Utilization", value: "84%", note: "+320 bps" },
-        { label: "Order Book", value: "₹2,410 Cr", note: "1.3x Rev" }
-      ],
-      management_tone: {
-        score: 72,
-        label: "Confident",
-        hedge_words: ["raw material volatility", "deferred capex"],
-        summary: "Clear guidance with measured caution on export freight costs."
-      },
-      key_metrics: [
-        { label: "Revenue (FY25)", value: "₹1,850 Cr", change: "+32% YoY" },
-        { label: "Net Profit (FY25)", value: "₹250 Cr", change: "+39% YoY" },
-        { label: "Operating Margin", value: "13.5%", change: "+60 bps" },
-        { label: "Debt / Equity", value: "0.42x", change: "Improving" }
-      ],
-      financial_bars: { labels: ["FY23", "FY24", "FY25"], revenue: [1000, 1400, 1850], profit: [100, 180, 250], unit: "₹ Cr" },
-      revenue_mix: { labels: ["Core Products", "Services & AMC", "Exports"], values: [58, 24, 18], title: "Revenue Mix (%)" },
-      math_engine: {
-        forensic: { altman_z: 3.42, altman_zone: "Safe Zone", beneish_m: -2.18, beneish_zone: "Unlikely Manipulator", piotroski_f: 7, piotroski_max: 8, cash_conversion_trap: false },
-        tax: { tax_expense: 78.4, cash_tax_paid: 64.2, effective_tax_rate_pct: 23.8, statutory_tax_rate_pct: 25.17, etr_gap_bps: -137, cash_tax_vs_expense_pct: 81.9, deferred_tax_asset: 12.1, deferred_tax_liab: 28.4, disputed_tax: 42.5, disputed_tax_pct_nw: 3.8, disputed_tax_pct_pat: 17.0 },
-        dupont: { net_margin_pct: 13.5, asset_turnover: 1.12, equity_multiplier: 1.48, roe_pct: 22.4, roce_pct: 21.1 },
-        efficiency: { dso_days: 64.2, dio_days: 41.5, dpo_days: 38.0, ccc_days: 67.7 },
-        solvency: { current_ratio: 1.65, quick_ratio: 1.24, debt_to_equity: 0.42, debt_to_ebitda: 1.15, interest_coverage: 6.4, ocf_to_pat_pct: 82.0 },
-        valuation: { fcf: 145, rev_growth_pct: 32.1, pat_growth_pct: 38.9, wacc_pct: 11.4, ev_ebitda: 14.2, fcf_yield_pct: 3.1 },
-        governance: { contingent_pct_nw: 14.2, rpt_pct_rev: 6.8, audit_fee: 1.4, non_audit_fee: 0.3, audit_fee_pct_rev: 0.08, non_audit_to_audit_ratio: 0.21, ceo_remuneration: 8.5, ceo_pay_pct_pat: 3.4, promoter_pledge_pct: 2.0, pledge_delta_pct: -1.5 },
-        cash_bridge: { ebitda: 310, ocf: 205, capex: -60, fcf: 145 },
-        debt_wall: { lt_1y: 85, y1_3: 190, gt_3y: 210 }
-      },
-      comparison_highlights: [
-        "Revenue grew from ₹1,000 Cr in FY23 to ₹1,850 Cr in FY25.",
-        "Cash tax paid (₹64.2 Cr) was 81.9% of reported tax expense (₹78.4 Cr)."
-      ],
-      promise_tracker: [
-        { topic: "Operating Margin", promise: "Guided 13%+", reality: "Delivered 13.5%", status: "Met" }
-      ],
-      red_flags: [
-        {
-          severity: "High", category: "Tax Dispute",
-          title: "Disputed GST & Income Tax demands pending",
-          explanation: "Contingent tax litigation represents 17% of annual Net Profit.",
-          quote: "Disputed indirect and direct tax demands pending before appellate authorities amount to ₹42.5 crore.",
-          page: 192
-        }
-      ]
-    };
+    let reportData = null;
 
     document.getElementById("pdfInput").addEventListener("change", (e) => {
       const files = e.target.files;
@@ -315,7 +265,15 @@
 
     const fmt = (v, suffix = "") => (v === null || v === undefined ? "N/A" : `${v}${suffix}`);
 
+    const fmtNum = (v, unit = "₹ Cr") => {
+      if (v === null || v === undefined || isNaN(v)) return "N/A";
+      const locale = unit.includes("₹") ? "en-IN" : "en-US";
+      const formatted = Number(v).toLocaleString(locale, { maximumFractionDigits: 0 });
+      return unit.includes("₹") ? `₹${formatted} Cr` : `${formatted} ${unit}`;
+    };
+
     function computeRiskScore() {
+      if (!reportData) return 0;
       let score = 0;
       (reportData.red_flags || []).forEach(f => {
         score += f.severity === "High" ? 22 : f.severity === "Medium" ? 12 : 5;
@@ -333,10 +291,23 @@
     }
 
     function renderSidebar() {
-      const score = computeRiskScore();
       const pill = document.getElementById("riskScorePill");
-      pill.textContent = `Risk: ${score}/100`;
-      pill.style.color = score >= 60 ? "var(--high)" : score >= 30 ? "var(--med)" : "var(--ok)";
+      if (!reportData) {
+        document.getElementById("sidebarTitle").textContent = "Redline Ready";
+        pill.textContent = "No Data";
+        pill.style.color = "var(--muted)";
+        document.getElementById("flagList").innerHTML = "";
+        return;
+      }
+
+      if (reportData.source === "ticker") {
+        pill.textContent = "Pending PDF";
+        pill.style.color = "var(--muted)";
+      } else {
+        const score = computeRiskScore();
+        pill.textContent = `Risk: ${score}/100`;
+        pill.style.color = score >= 60 ? "var(--high)" : score >= 30 ? "var(--med)" : "var(--ok)";
+      }
 
       const q = (document.getElementById("searchInput").value || "").toLowerCase();
       document.getElementById("flagList").innerHTML = (reportData.red_flags || []).map((flag, i) => {
@@ -363,6 +334,17 @@
     function showOverview() {
       clearActive();
       document.getElementById("overviewBtn").classList.add("active");
+
+      if (!reportData) {
+        document.getElementById("docView").innerHTML = `
+          <div style="max-width:600px;margin:70px auto;text-align:center;">
+            <div class="doc-kicker">Institutional Filing, Tax & Peer Workbench</div>
+            <h2 class="doc-title" style="font-size:32px;margin-bottom:12px;">Welcome to Redline</h2>
+            <p class="doc-body">Search any global stock ticker above (e.g., <strong>TCS.NS</strong>, <strong>INFY.NS</strong>, <strong>AAPL</strong>) or upload an Annual Report PDF and click <strong>Run Audit</strong> to begin.</p>
+          </div>`;
+        return;
+      }
+
       const m = reportData.math_engine || {};
       const f = m.forensic || {}, t = m.tax || {}, d = m.dupont || {}, e = m.efficiency || {}, s = m.solvency || {}, v = m.valuation || {}, g = m.governance || {};
       const u = reportData.financial_bars?.unit || "₹ Cr";
@@ -386,9 +368,9 @@
         ? `<div class="metric-card" style="margin:14px 0;border-left:3px solid var(--accent);"><div class="metric-label">Footnote Data (PDF Only)</div><div class="metric-chg" style="margin-top:4px;font-size:12.5px;color:var(--text);">Upload the official Annual Report PDF and click <strong>Run Audit</strong> to unlock Audit Fees, Non-Audit Fees, Disputed Tax, CEO Remuneration, Promoter Pledge & Red Flags.</div></div>`
         : `<div class="doc-label">Governance, Auditor Fees & Executive Pay</div>
            <div class="metrics-grid">
-             ${card("Audit Fee", fmt(g.audit_fee, ` ${u}`), `${fmt(g.audit_fee_pct_rev, "%")} of Rev`)}
-             ${card("Non-Audit / Audit", fmt(g.non_audit_to_audit_ratio, "x"), `Fee: ${fmt(g.non_audit_fee, ` ${u}`)}`)}
-             ${card("CEO Remuneration", fmt(g.ceo_remuneration, ` ${u}`), `${fmt(g.ceo_pay_pct_pat, "%")} of PAT`)}
+             ${card("Audit Fee", fmtNum(g.audit_fee, u), `${fmt(g.audit_fee_pct_rev, "%")} of Rev`)}
+             ${card("Non-Audit / Audit", fmt(g.non_audit_to_audit_ratio, "x"), `Fee: ${fmtNum(g.non_audit_fee, u)}`)}
+             ${card("CEO Remuneration", fmtNum(g.ceo_remuneration, u), `${fmt(g.ceo_pay_pct_pat, "%")} of PAT`)}
              ${card("Promoter Pledge", fmt(g.promoter_pledge_pct, "%"), `YoY Δ: ${fmt(g.pledge_delta_pct, "%")}`)}
              ${card("Contingent / NW", fmt(g.contingent_pct_nw, "%"), `RPT / Rev: ${fmt(g.rpt_pct_rev, "%")}`)}
            </div>`;
@@ -419,8 +401,16 @@
         <table class="promise-table"><thead><tr><th>Topic</th><th>Promise</th><th>Reality</th><th>Status</th></tr></thead>
         <tbody>${promises.map(p => `<tr><td><strong>${p.topic}</strong></td><td>${p.promise}</td><td>${p.reality}</td><td><span class="status-badge status-${(p.status||"In").split(" ")[0]}">${p.status}</span></td></tr>`).join("")}</tbody></table>` : "";
 
+      const kickerRisk = isTickerMode
+        ? "Audit Risk: Pending PDF (API Financials Loaded)"
+        : `Risk Score: ${computeRiskScore()}/100`;
+
+      const taxSub = reportData.pbt_latest
+        ? `ETR: ${fmt(t.effective_tax_rate_pct, "%")} (PBT: ${fmtNum(reportData.pbt_latest, u)})`
+        : `ETR: ${fmt(t.effective_tax_rate_pct, "%")}`;
+
       document.getElementById("docView").innerHTML = `
-        <div class="doc-kicker">${reportData.fiscal_period || "Annual Report Analysis"} &nbsp;·&nbsp; Risk Score: ${computeRiskScore()}/100</div>
+        <div class="doc-kicker">${reportData.fiscal_period || "Annual Report Analysis"} &nbsp;·&nbsp; ${kickerRisk}</div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
           <h2 class="doc-title" style="margin-bottom:0;">${reportData.company_name || "Company Overview"}</h2>
           ${reportData.symbol ? `<button class="secondary" onclick="toggleWatchlist('${reportData.symbol}')">${isWatched(reportData.symbol) ? "★ Saved" : "☆ Save to Watchlist"}</button>` : ""}
@@ -438,7 +428,7 @@
 
         <div class="chart-card" id="stockHistoryCard" style="margin-bottom:14px;display:none;">
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
-            <div class="doc-label" style="margin:0;">Stock Price History <span id="stockSinceLabel" style="font-weight:400;"></span></div>
+            <div class="doc-label" style="margin:0;">Stock Price History — Split-Adjusted Close <span id="stockSinceLabel" style="font-weight:400;"></span></div>
             <div style="display:flex;gap:4px;">
               <span class="chip" onclick="loadStockHistory('1mo')">1M</span>
               <span class="chip" onclick="loadStockHistory('6mo')">6M</span>
@@ -476,10 +466,10 @@
 
         <div class="doc-label">Tax Forensics (Direct Tax, Cash Paid & Disputes)</div>
         <div class="metrics-grid">
-          ${card("Tax Expense (P&L)", fmt(t.tax_expense, ` ${u}`), `ETR: ${fmt(t.effective_tax_rate_pct, "%")}`)}
-          ${card("Cash Tax Paid", fmt(t.cash_tax_paid, ` ${u}`), `${fmt(t.cash_tax_vs_expense_pct, "%")} of P&L tax`)}
+          ${card("Tax Expense (P&L)", fmtNum(t.tax_expense, u), taxSub)}
+          ${card("Cash Tax Paid", fmtNum(t.cash_tax_paid, u), `${fmt(t.cash_tax_vs_expense_pct, "%")} of P&L tax`)}
           ${card("ETR vs Statutory", fmt(t.etr_gap_bps, " bps"), `Base: ${fmt(t.statutory_tax_rate_pct, "%")}`)}
-          ${isTickerMode ? "" : card("Disputed Tax", fmt(t.disputed_tax, ` ${u}`), `${fmt(t.disputed_tax_pct_pat, "%")} of PAT · ${fmt(t.disputed_tax_pct_nw, "%")} of NW`)}
+          ${isTickerMode ? "" : card("Disputed Tax", fmtNum(t.disputed_tax, u), `${fmt(t.disputed_tax_pct_pat, "%")} of PAT · ${fmt(t.disputed_tax_pct_nw, "%")} of NW`)}
           ${isTickerMode ? "" : card("Deferred Tax (DTA / DTL)", `${fmt(t.deferred_tax_asset)} / ${fmt(t.deferred_tax_liab)}`, u)}
         </div>
 
@@ -498,7 +488,7 @@
           ${card("ROE / ROCE", `${fmt(d.roe_pct, "%")} / ${fmt(d.roce_pct, "%")}`, `Margin ${fmt(d.net_margin_pct, "%")}`)}
           ${card("Cash Conv. Cycle", fmt(e.ccc_days, " d"), `DSO ${fmt(e.dso_days)} · DIO ${fmt(e.dio_days)} · DPO ${fmt(e.dpo_days)}`)}
           ${card("WACC (Baseline)", fmt(v.wacc_pct, "%"), `EV/EBITDA: ${fmt(v.ev_ebitda, "x")}`)}
-          ${card("Free Cash Flow", fmt(v.fcf, ` ${u}`), `Yield: ${fmt(v.fcf_yield_pct, "%")}`)}
+          ${card("Free Cash Flow", fmtNum(v.fcf, u), `Yield: ${fmt(v.fcf_yield_pct, "%")}`)}
         </div>
 
         ${dcfHtml}
@@ -544,7 +534,7 @@
           ${data.changes.map(c => `<div class="diff-line diff-${c.type}"><strong>${c.type === "added" ? "+ ADDED" : "− REMOVED"}:</strong> ${c.text}</div>`).join("")}
         `;
       } catch {
-        out.innerHTML = `<p class="doc-body">Could not reach backend. Make sure uvicorn is running.</p>`;
+        out.innerHTML = `<p class="doc-body">Could not reach backend.</p>`;
       }
     }
 
@@ -579,7 +569,7 @@
         const tbody = data.rows.map(r => `<tr><td><strong>${r.company}</strong></td>${data.questions.map(q => `<td>${r.answers[q] || "N/A"}</td>`).join("")}</tr>`).join("");
         out.innerHTML = `<table class="promise-table"><thead>${thead}</thead><tbody>${tbody}</tbody></table>`;
       } catch {
-        out.innerHTML = `<p class="doc-body">Could not reach backend. Make sure uvicorn is running.</p>`;
+        out.innerHTML = `<p class="doc-body">Could not reach backend.</p>`;
       }
     }
 
@@ -617,13 +607,25 @@
             ).join("")}</tbody>
           </table>`;
       } catch {
-        out.innerHTML = `<p class="doc-body">Could not reach backend. Make sure uvicorn is running.</p>`;
+        out.innerHTML = `<p class="doc-body">Could not reach backend.</p>`;
+      }
+    }
+
+    function showEmptyChart(id, msg = "Data unavailable for this ticker") {
+      const el = document.getElementById(id);
+      if (el && el.parentElement) {
+        el.style.display = "none";
+        const note = document.createElement("div");
+        note.className = "chart-empty";
+        note.textContent = msg;
+        el.parentElement.appendChild(note);
       }
     }
 
     function renderCharts() {
       charts.forEach(c => c.destroy());
       charts = [];
+      if (!reportData) return;
 
       const bars = reportData.financial_bars || {};
       const barCtx = document.getElementById("barChart")?.getContext("2d");
@@ -633,40 +635,49 @@
           data: { labels: bars.labels, datasets: [{ label: "Revenue", data: bars.revenue || [], backgroundColor: "#0f172a" }, { label: "Net Profit", data: bars.profit || [], backgroundColor: "#991b1b" }] },
           options: { responsive: true, plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true } } }
         }));
+      } else {
+        showEmptyChart("barChart");
       }
 
       const mix = reportData.revenue_mix || {};
       const pieCtx = document.getElementById("pieChart")?.getContext("2d");
-      if (pieCtx && mix.labels?.length) {
+      if (pieCtx && mix.labels?.length && (mix.values || []).some(val => val > 0)) {
         charts.push(new Chart(pieCtx, {
           type: "doughnut",
           data: { labels: mix.labels, datasets: [{ data: mix.values || [], backgroundColor: ["#0f172a", "#991b1b", "#92400e", "#1e40af", "#6b6862"] }] },
           options: { responsive: true, plugins: { legend: { position: "bottom" } } }
         }));
+      } else {
+        showEmptyChart("pieChart");
       }
 
       const cb = reportData.math_engine?.cash_bridge || {};
       const cbCtx = document.getElementById("bridgeChart")?.getContext("2d");
-      if (cbCtx) {
+      if (cbCtx && (cb.ebitda || cb.ocf || cb.fcf)) {
         charts.push(new Chart(cbCtx, {
           type: "bar",
           data: { labels: ["EBITDA", "OCF", "Capex", "FCF"], datasets: [{ label: "Cash Flow", data: [cb.ebitda || 0, cb.ocf || 0, cb.capex || 0, cb.fcf || 0], backgroundColor: ["#0f172a", "#1e40af", "#991b1b", "#166534"] }] },
           options: { responsive: true, plugins: { legend: { display: false } } }
         }));
+      } else {
+        showEmptyChart("bridgeChart");
       }
 
       const dw = reportData.math_engine?.debt_wall || {};
       const dwCtx = document.getElementById("debtChart")?.getContext("2d");
-      if (dwCtx) {
+      if (dwCtx && (dw.lt_1y || dw.y1_3 || dw.gt_3y)) {
         charts.push(new Chart(dwCtx, {
           type: "bar",
           data: { labels: ["< 1 Year", "1–3 Years", "> 3 Years"], datasets: [{ label: "Debt Due", data: [dw.lt_1y || 0, dw.y1_3 || 0, dw.gt_3y || 0], backgroundColor: ["#991b1b", "#92400e", "#0f172a"] }] },
           options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
         }));
+      } else {
+        showEmptyChart("debtChart", "Debt maturity schedule not reported via API");
       }
     }
 
     function exportExcel() {
+      if (!reportData) return alert("Search a ticker or run a PDF audit first.");
       const m = reportData.math_engine || {};
       const rows = [];
       Object.entries(m).forEach(([section, obj]) => {
@@ -683,7 +694,7 @@
     function selectFlag(index) {
       clearActive();
       document.getElementById(`flag-${index}`)?.classList.add("active");
-      const f = reportData.red_flags[index];
+      const f = reportData?.red_flags?.[index];
       if (!f) return;
 
       document.getElementById("docView").innerHTML = `
@@ -714,7 +725,7 @@
         const res = await fetch(`${API_BASE}/analyze`, { method: "POST", body: formData });
         reportData = await res.json();
         document.getElementById("sidebarTitle").textContent = `${(reportData.red_flags || []).length} Flag(s) Found`;
-        document.getElementById("statusText").textContent = "Done";
+        document.getElementById("statusText").textContent = "Audited";
         renderSidebar();
         showOverview();
       } catch (err) {
@@ -736,7 +747,7 @@
         box.textContent = data.answer;
         input.value = "";
       } catch {
-        box.textContent = "Could not reach backend. Make sure uvicorn is running.";
+        box.textContent = "Could not reach backend.";
       }
     }
 
@@ -884,7 +895,7 @@
 
     function recalcDCF() {
       const out = document.getElementById("dcfOutput");
-      const fcf = reportData.math_engine?.valuation?.fcf;
+      const fcf = reportData?.math_engine?.valuation?.fcf;
       if (!out || !fcf || fcf <= 0) return;
 
       const g = parseFloat(document.getElementById("dcfGrowth").value) / 100;
@@ -913,12 +924,18 @@
 
       const shares = reportData.shares_outstanding;
       const divisor = unit.includes("₹") ? 1e7 : 1e6;
-      const perShare = shares ? ((totalEv * divisor) / shares).toFixed(2) : null;
+      const perShare = shares ? (totalEv * divisor) / shares : null;
+      const liveText = document.getElementById("livePriceVal")?.textContent || "";
+      const livePx = parseFloat(liveText.replace(/[^\d.]/g, ""));
+      const upside = (perShare && livePx) ? (((perShare - livePx) / livePx) * 100).toFixed(1) : null;
 
       out.innerHTML = `
-        <div><strong>Estimated Intrinsic EV:</strong> ${totalEv.toFixed(1)} ${unit}</div>
-        <div>${perShare ? `<strong>Implied Fair Value:</strong> ${perShare} / share` : ""}</div>
-      `;
+        <div style="display:flex;flex-wrap:wrap;gap:14px;width:100%;justify-content:space-between;">
+          <div><strong>PV of 5Y FCF:</strong> ${fmtNum(pvSum, unit)}</div>
+          <div><strong>PV of Terminal:</strong> ${fmtNum(pvTv, unit)}</div>
+          <div><strong>Intrinsic EV:</strong> ${fmtNum(totalEv, unit)}</div>
+          ${perShare ? `<div><strong>Implied Price:</strong> ${unit.includes("₹") ? "₹" : ""}${perShare.toFixed(0)}${upside ? ` (${upside > 0 ? "+" : ""}${upside}%)` : ""}</div>` : ""}
+        </div>`;
     }
 
     renderWatchlist();
