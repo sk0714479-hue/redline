@@ -171,7 +171,7 @@ def get_live_price(symbol: str):
 @app.get("/stock-history")
 def get_stock_history(symbol: str, period: str = "max"):
   """
-  Returns historical closing prices from listing/IPO (period='max')
+  Returns split-adjusted historical closing prices from listing/IPO (period='max')
   or any range: '1mo', '6mo', '1y', '2y', '3y', '5y', '10y', 'max'.
   """
   allowed = {"1mo", "6mo", "1y", "2y", "3y", "5y", "10y", "max"}
@@ -305,10 +305,46 @@ def company_search(query: str, years_limit: int = 5):
 
   latest_rev = last(s_rev)
   latest_pat = last(s_pat)
+  latest_pbt = last(s_pbt)
   latest_tax = last(s_tax)
   latest_debt = last(s_debt)
   latest_depr = last(s_depr) if last(s_depr) is not None else last(s_depr_cf)
   prior_depr = last(s_depr, -2) if last(s_depr, -2) is not None else last(s_depr_cf, -2)
+
+  # --- Fallback price, shares, market cap & P/E ---
+  live_price = info.get("regularMarketPrice")
+  shares_out = info.get("sharesOutstanding")
+  try:
+    fi = ticker.fast_info
+    if live_price is None:
+      live_price = fi.last_price
+    if shares_out is None:
+      shares_out = getattr(fi, "shares", None)
+    if getattr(fi, "currency", None):
+      currency = fi.currency
+  except Exception:
+    pass
+
+  if shares_out is None and bs is not None and not bs.empty:
+    s_shares = get_series(bs, ["Ordinary Shares Number", "Share Issued"])
+    shares_out = last(s_shares)
+
+  raw_mcap = info.get("marketCap")
+  if not raw_mcap and live_price and shares_out:
+    raw_mcap = float(live_price) * float(shares_out)
+
+  mcap_scaled = round(raw_mcap / divisor, 2) if raw_mcap else None
+  trailing_pe = _clean_val(info.get("trailingPE"))
+  if trailing_pe is None and mcap_scaled and latest_pat and latest_pat > 0:
+    trailing_pe = round(mcap_scaled / latest_pat, 2)
+
+  # Clean display name so "TCS.BO (TCS.BO)" never repeats
+  raw_name = info.get("longName") or info.get("shortName") or ""
+  display_name = (
+      f"{raw_name} ({chosen})"
+      if raw_name and raw_name.upper() != chosen.upper()
+      else chosen
+  )
 
   raw_financials = {
       "unit": unit,
@@ -319,7 +355,7 @@ def company_search(query: str, years_limit: int = 5):
           "sga": last(s_sga),
           "ebit": last(s_ebit),
           "ebitda": last(s_ebitda),
-          "pbt": last(s_pbt),
+          "pbt": latest_pbt,
           "tax_expense": latest_tax,
           "cash_tax_paid": abs(last(s_cash_tax)) if last(s_cash_tax) is not None else None,
           "net_profit": latest_pat,
@@ -340,11 +376,7 @@ def company_search(query: str, years_limit: int = 5):
           "total_debt": latest_debt or 0,
           "long_term_debt": last(s_lt_debt) or (latest_debt or 0),
           "total_liabilities": last(s_liab),
-          "market_cap": (
-              round(info["marketCap"] / divisor, 2)
-              if info.get("marketCap")
-              else None
-          ),
+          "market_cap": mcap_scaled,
       },
       "prior": {
           "revenue": last(s_rev, -2),
@@ -365,18 +397,19 @@ def company_search(query: str, years_limit: int = 5):
 
   return {
       "source": "ticker",
-      "shares_outstanding": info.get("sharesOutstanding"),
+      "shares_outstanding": shares_out,
       "symbol": chosen,
-      "company_name": f"{info.get('longName', chosen)} ({chosen})",
+      "company_name": display_name,
       "fiscal_period": f"FY{years[0]} – FY{years[-1]}" if years else "Latest Available",
+      "pbt_latest": latest_pbt,
       "summary": info.get(
           "longBusinessSummary",
           "Auto-fetched financial overview across available fiscal years.",
       ),
       "operational_kpis": [
-          {"label": "Sector", "value": info.get("sector", "N/A"), "note": info.get("industry", "")},
-          {"label": "Market Cap", "value": f"{round(info['marketCap'] / divisor, 2)} {unit}" if info.get("marketCap") else "N/A", "note": f"Price: {info.get('regularMarketPrice', 'N/A')} {currency}"},
-          {"label": "Trailing P/E", "value": _clean_val(info.get("trailingPE")) or "N/A", "note": f"Forward P/E: {_clean_val(info.get('forwardPE')) or 'N/A'}"},
+          {"label": "Sector", "value": info.get("sector") or "N/A", "note": info.get("industry") or ""},
+          {"label": "Market Cap", "value": f"{mcap_scaled:,.0f} {unit}" if mcap_scaled else "N/A", "note": f"Price: {round(float(live_price), 2) if live_price else 'N/A'} {currency}"},
+          {"label": "Trailing P/E", "value": trailing_pe if trailing_pe is not None else "N/A", "note": f"Forward P/E: {_clean_val(info.get('forwardPE')) or 'N/A'}"},
           {"label": "Dividend Yield", "value": f"{round(info.get('dividendYield', 0) * 100, 2)}%" if info.get("dividendYield") else "N/A", "note": f"Beta: {_clean_val(info.get('beta')) or 'N/A'}"},
       ],
       "management_tone": {
@@ -386,10 +419,10 @@ def company_search(query: str, years_limit: int = 5):
           "summary": "Upload an annual report PDF or earnings call transcript to score management tone.",
       },
       "key_metrics": [
-          {"label": f"Revenue ({years[-1] if years else 'Latest'})", "value": f"{latest_rev} {unit}" if latest_rev is not None else "N/A", "change": ""},
-          {"label": f"Net Profit ({years[-1] if years else 'Latest'})", "value": f"{latest_pat} {unit}" if latest_pat is not None else "N/A", "change": ""},
-          {"label": f"Tax Expense ({years[-1] if years else 'Latest'})", "value": f"{latest_tax} {unit}" if latest_tax is not None else "N/A", "change": ""},
-          {"label": f"Debt ({years[-1] if years else 'Latest'})", "value": f"{latest_debt} {unit}" if latest_debt is not None else "N/A", "change": ""},
+          {"label": f"Revenue ({years[-1] if years else 'Latest'})", "value": f"{latest_rev:,.0f} {unit}" if latest_rev is not None else "N/A", "change": ""},
+          {"label": f"Net Profit ({years[-1] if years else 'Latest'})", "value": f"{latest_pat:,.0f} {unit}" if latest_pat is not None else "N/A", "change": ""},
+          {"label": f"Tax Expense ({years[-1] if years else 'Latest'})", "value": f"{latest_tax:,.0f} {unit}" if latest_tax is not None else "N/A", "change": ""},
+          {"label": f"Debt ({years[-1] if years else 'Latest'})", "value": f"{latest_debt:,.0f} {unit}" if latest_debt is not None else "N/A", "change": ""},
       ],
       "financial_bars": {
           "labels": [f"FY{y}" for y in years],
