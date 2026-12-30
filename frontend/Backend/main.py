@@ -6,13 +6,14 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, Header, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from finance_math import compute_all_finance_math
 from google import genai
 from google.genai import types
 from parser import extract_key_pages
 from pydantic import BaseModel
+from verify import find_sources, find_warnings, to_number
 import yfinance as yf
 
 load_dotenv()
@@ -51,6 +52,8 @@ Extract raw numeric values in a single consistent unit (prefer INR Crore) inside
 Also extract Operational KPIs (non-financial unit economics like store count, orders, ARPU, capacity utilization) and Management Tone & Evasion metrics.
 NEVER invent a number—use null if not explicitly present in the excerpts.
 Fill every balance sheet field from BOTH pages of the balance sheet (current_liabilities, payables, deferred_tax_liab are usually on the second page).
+"source_pages" maps every non-null number in raw_financials to the PAGE number you read it from, keyed like "current.total_assets".
+"shares_outstanding" is the number of equity shares at year end, for both years.
 "payables" is the total of trade payables. "ebit" is profit before tax plus finance costs.
 "audit_fee" includes a stated total of fees paid to the statutory auditor.
 "ceo_remuneration" is pay of the CEO or Managing Director individually. A total for all Key Managerial Personnel is NOT CEO pay: use null.
@@ -61,6 +64,7 @@ Return ONLY valid JSON with this exact structure:
 {
   "company_name": "Company Name",
   "fiscal_period": "e.g., FY24 - FY25",
+  "source_pages": {"current.revenue": 181, "prior.revenue": 181},
   "summary": "3-sentence executive overview covering business model, financial health, and key trend.",
   "raw_financials": {
     "unit": "₹ Cr",
@@ -75,13 +79,13 @@ Return ONLY valid JSON with this exact structure:
       "total_debt": null, "long_term_debt": null, "total_liabilities": null, "market_cap": null,
       "contingent_liabilities": null, "related_party_txns": null,
       "audit_fee": null, "non_audit_fee": null, "ceo_remuneration": null,
-      "promoter_pledge_pct": null, "debt_due_lt_1y": null, "debt_due_1_3y": null, "debt_due_gt_3y": null
+      "promoter_pledge_pct": null, "shares_outstanding": null, "debt_due_lt_1y": null, "debt_due_1_3y": null, "debt_due_gt_3y": null
     },
     "prior": {
       "revenue": null, "cogs": null, "gross_profit": null, "net_profit": null,
       "total_assets": null, "current_assets": null, "current_liabilities": null,
       "receivables": null, "ppe": null, "depreciation": null, "sga": null,
-      "total_debt": null, "long_term_debt": null, "promoter_pledge_pct": null
+      "total_debt": null, "long_term_debt": null, "promoter_pledge_pct": null, "shares_outstanding": null
     }
   },
   "operational_kpis": [
@@ -701,13 +705,106 @@ def compare_tickers(symbols: str):
   return {"rows": rows}
 
 
+class RecalcRequest(BaseModel):
+  raw_financials: dict
+
+
+MAX_FILES = 6
+MAX_PDF_MB = 25
+
+
+async def _read_pdf(f: UploadFile) -> bytes:
+  data = await f.read(MAX_PDF_MB * 1024 * 1024 + 1)
+  if len(data) > MAX_PDF_MB * 1024 * 1024:
+    raise HTTPException(413, f"{f.filename} is larger than {MAX_PDF_MB} MB. Split it or upload a smaller file.")
+  if b"%PDF" not in data[:1024]:
+    raise HTTPException(400, f"{f.filename} is not a PDF file.")
+  return data
+
+
+def _check_count(files):
+  if len(files) > MAX_FILES:
+    raise HTTPException(413, f"Please upload at most {MAX_FILES} PDFs at a time.")
+
+
+def _pages_text(pdf_bytes: bytes, name: str, max_pages: int) -> str:
+  try:
+    return extract_key_pages(pdf_bytes, max_pages=max_pages)
+  except Exception as error:
+    print(f"PDF read failed: {error!r}")
+    raise HTTPException(400, f"Could not read {name}. It may be damaged or password protected.")
+
+
+def _ask_ai(contents, **config):
+  try:
+    response = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=contents,
+        config=types.GenerateContentConfig(**config),
+    )
+    return response.text
+  except Exception as error:
+    print(f"AI request failed: {error!r}")
+    raise HTTPException(502, "The AI service is busy or over its limit. Please try again in a minute.")
+
+
+def _ai_json(contents) -> dict:
+  text = _ask_ai(contents, response_mime_type="application/json", temperature=0.1)
+  try:
+    data = json.loads(text)
+  except (TypeError, ValueError):
+    data = None
+  if not isinstance(data, dict):
+    raise HTTPException(502, "The AI returned an unreadable answer. Please run it again.")
+  return data
+
+
+def _build_numbers(raw_fin: dict) -> dict:
+  """All Python calculations; used by /analyze and /recalculate."""
+  raw_fin = raw_fin if isinstance(raw_fin, dict) else {}
+  clean = {"unit": raw_fin.get("unit") or "\u20b9 Cr"}
+  for period in ("current", "prior"):
+    values = raw_fin.get(period) or {}
+    clean[period] = {k: to_number(v) for k, v in values.items()}
+  cur = clean["current"]
+  if cur.get("ebit") is None and cur.get("pbt") is not None and cur.get("interest_expense") is not None:
+    cur["ebit"] = cur["pbt"] + cur["interest_expense"]
+  # The AI may send this as 24.39 instead of 0.2439, so let Python work it out.
+  cur.pop("effective_tax_rate", None)
+  math_engine = compute_all_finance_math(clean)
+  return {
+      "raw_financials": clean,
+      "math_engine": math_engine,
+      "warnings": find_warnings(clean, math_engine),
+      "raw_denominators": {
+          "market_cap": cur.get("market_cap"),
+          "debt": cur.get("total_debt"),
+          "cash": cur.get("cash"),
+          "ev": None,
+          "ebitda": cur.get("ebitda"),
+          "pat": cur.get("net_profit"),
+          "ocf": cur.get("operating_cash_flow"),
+          "capex": abs(cur["capex"]) if cur.get("capex") is not None else None,
+          "ocf_to_pat_pct": math_engine["solvency"]["ocf_to_pat_pct"],
+          "shares_unit": None,
+      },
+  }
+
+
+@app.post("/recalculate")
+def recalculate(req: RecalcRequest):
+  """Re-runs the math after the user corrects a number. No AI cost."""
+  return _build_numbers(req.raw_financials)
+
+
 @app.post("/analyze")
 async def analyze_pdfs(files: list[UploadFile] = File(...), x_session_id: str = Header("")):
+  _check_count(files)
   combined_text = []
 
   for f in files:
-    pdf_bytes = await f.read()
-    extracted = extract_key_pages(pdf_bytes, max_pages=25)
+    pdf_bytes = await _read_pdf(f)
+    extracted = _pages_text(pdf_bytes, f.filename, 25)
     if extracted:
       combined_text.append(f"=== FILE: {f.filename} ===\n{extracted}")
 
@@ -735,37 +832,10 @@ async def analyze_pdfs(files: list[UploadFile] = File(...), x_session_id: str = 
   full_prompt = "\n\n".join(combined_text)
   _save_context(x_session_id, full_prompt)
 
-  response = client.models.generate_content(
-      model="gemini-3.5-flash-lite",
-      contents=[SYSTEM_PROMPT, full_prompt],
-      config=types.GenerateContentConfig(
-          response_mime_type="application/json",
-          temperature=0.1,
-      ),
-  )
-
-  data = json.loads(response.text)
-  raw_fin = data.get("raw_financials", {})
-  cur = raw_fin.get("current") or {}
-  if cur.get("ebit") is None and cur.get("pbt") is not None and cur.get("interest_expense") is not None:
-    cur["ebit"] = cur["pbt"] + cur["interest_expense"]
-  # The AI may send this as 24.39 instead of 0.2439, so let Python work it out.
-  cur.pop("effective_tax_rate", None)
+  data = _ai_json([SYSTEM_PROMPT, full_prompt])
+  data.update(_build_numbers(data.get("raw_financials")))
+  data["sources"] = find_sources(data["raw_financials"], data.pop("source_pages", None), full_prompt)
   data["tax_jurisdiction"] = "India (25.17%)"
-  data["math_engine"] = compute_all_finance_math(raw_fin)
-  # The dashboard reads these for the OCF/PAT, EV and DCF lines.
-  data["raw_denominators"] = {
-      "market_cap": cur.get("market_cap"),
-      "debt": cur.get("total_debt"),
-      "cash": cur.get("cash"),
-      "ev": None,
-      "ebitda": cur.get("ebitda"),
-      "pat": cur.get("net_profit"),
-      "ocf": cur.get("operating_cash_flow"),
-      "capex": abs(cur["capex"]) if cur.get("capex") is not None else None,
-      "ocf_to_pat_pct": data["math_engine"]["solvency"]["ocf_to_pat_pct"],
-      "shares_unit": None,
-  }
   data["fetched_at_ist"] = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
   data["data_provider"] = "Uploaded Annual Report PDF(s)"
   data["audit_badge"] = "Filing-Verified (PDF Audit)"
@@ -781,10 +851,10 @@ async def redline_diff(files: list[UploadFile] = File(...)):
         "note": "Select exactly 2 PDFs (e.g., FY24 and FY25) to run Redline Diff.",
     }
 
-  bytes_a = await files[0].read()
-  bytes_b = await files[1].read()
-  text_a = extract_key_pages(bytes_a, max_pages=15)
-  text_b = extract_key_pages(bytes_b, max_pages=15)
+  bytes_a = await _read_pdf(files[0])
+  bytes_b = await _read_pdf(files[1])
+  text_a = _pages_text(bytes_a, files[0].filename, 15)
+  text_b = _pages_text(bytes_b, files[1].filename, 15)
 
   lines_a = [ln.strip() for ln in text_a.splitlines() if len(ln.strip()) > 35]
   lines_b = [ln.strip() for ln in text_b.splitlines() if len(ln.strip()) > 35]
@@ -820,10 +890,11 @@ async def peer_matrix(
   if not q_list:
     q_list = ["Revenue & Growth", "Profitability / Margins", "Key Risk"]
 
+  _check_count(files)
   rows = []
   for f in files:
-    pdf_bytes = await f.read()
-    excerpt = extract_key_pages(pdf_bytes, max_pages=18)
+    pdf_bytes = await _read_pdf(f)
+    excerpt = _pages_text(pdf_bytes, f.filename, 18)
     prompt = f"""
 Answer each question below concisely (max 15 words per answer) using ONLY the filing excerpt for {f.filename}.
 Return ONLY a valid JSON object mapping each exact question string to its concise answer.
@@ -832,15 +903,7 @@ Questions: {json.dumps(q_list)}
 EXCERPT:
 {excerpt[:120000]}
 """
-    res = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=[prompt],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            temperature=0.1,
-        ),
-    )
-    answers = json.loads(res.text)
+    answers = _ai_json([prompt])
     rows.append({"company": f.filename.replace(".pdf", ""), "answers": answers})
 
   return {"questions": q_list, "rows": rows}
@@ -859,11 +922,6 @@ FILING EXCERPTS:
 {context[:400000]}
 
 USER QUESTION:
-{req.question}
+{req.question[:2000]}
 """
-  response = client.models.generate_content(
-      model="gemini-3.5-flash-lite",
-      contents=[chat_prompt],
-      config=types.GenerateContentConfig(temperature=0.2),
-  )
-  return {"answer": response.text}
+  return {"answer": _ask_ai([chat_prompt], temperature=0.2)}
