@@ -50,6 +50,11 @@ Analyze the provided annual report / earnings call excerpts.
 Extract raw numeric values in a single consistent unit (prefer INR Crore) inside "raw_financials" so our Python engine can run exact Altman Z-Score, Beneish M-Score, Piotroski F-Score, Tax Forensics, DuPont, CCC, WACC, Governance, and Debt Maturity formulas.
 Also extract Operational KPIs (non-financial unit economics like store count, orders, ARPU, capacity utilization) and Management Tone & Evasion metrics.
 NEVER invent a number—use null if not explicitly present in the excerpts.
+Fill every balance sheet field from BOTH pages of the balance sheet (current_liabilities, payables, deferred_tax_liab are usually on the second page).
+"payables" is the total of trade payables. "ebit" is profit before tax plus finance costs.
+"audit_fee" includes a stated total of fees paid to the statutory auditor.
+"ceo_remuneration" is pay of the CEO or Managing Director individually. A total for all Key Managerial Personnel is NOT CEO pay: use null.
+"sga" must be a line reported as selling, general and administrative expenses; if there is no such line use null.
 Take financial values from the CONSOLIDATED financial statements when they are present; use standalone figures only if there are no consolidated ones.
 
 Return ONLY valid JSON with this exact structure:
@@ -741,7 +746,23 @@ async def analyze_pdfs(files: list[UploadFile] = File(...), x_session_id: str = 
 
   data = json.loads(response.text)
   raw_fin = data.get("raw_financials", {})
+  cur = raw_fin.get("current") or {}
+  if cur.get("ebit") is None and cur.get("pbt") is not None and cur.get("interest_expense") is not None:
+    cur["ebit"] = cur["pbt"] + cur["interest_expense"]
   data["math_engine"] = compute_all_finance_math(raw_fin)
+  # The dashboard reads these for the OCF/PAT, EV and DCF lines.
+  data["raw_denominators"] = {
+      "market_cap": cur.get("market_cap"),
+      "debt": cur.get("total_debt"),
+      "cash": cur.get("cash"),
+      "ev": None,
+      "ebitda": cur.get("ebitda"),
+      "pat": cur.get("net_profit"),
+      "ocf": cur.get("operating_cash_flow"),
+      "capex": abs(cur["capex"]) if cur.get("capex") is not None else None,
+      "ocf_to_pat_pct": data["math_engine"]["solvency"]["ocf_to_pat_pct"],
+      "shares_unit": None,
+  }
   data["fetched_at_ist"] = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
   data["data_provider"] = "Uploaded Annual Report PDF(s)"
   data["audit_badge"] = "Filing-Verified (PDF Audit)"
