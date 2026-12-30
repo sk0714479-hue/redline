@@ -273,6 +273,12 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
           if None not in (rev, rev_p, assets, assets_p) and assets and assets_p
           else None,
       ),
+      (
+          "No New Shares Issued",
+          c.get("shares_outstanding") <= p.get("shares_outstanding")
+          if None not in (c.get("shares_outstanding"), p.get("shares_outstanding"))
+          else None,
+      ),
   ]:
     if cond is not None:
       f_score += int(cond)
