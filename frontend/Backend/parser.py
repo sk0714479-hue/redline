@@ -53,10 +53,14 @@ STATEMENT_RULES = {
     ],
 }
 
-MAX_STATEMENT_PAGES = 20
+MAX_STATEMENT_PAGES = 28  # 4 pages for each of the 7 types
 STATEMENT_PAGE_CHARS = 8000
 OTHER_PAGE_CHARS = 3500
 MIN_NUMBERS = 18  # statement pages are full of figures; contents pages are not
+
+
+# Short text disclosures with few figures. Pages containing these are always kept.
+MUST_KEEP = ["totalfeesforallservices", "paymentstoauditors", "paymenttoauditors", "auditors'remuneration", "auditors’remuneration"]
 
 
 def _statement_type(text: str):
@@ -104,12 +108,20 @@ def _figure_lines(text: str) -> int:
   return sum(1 for line in text.splitlines() if len(re.findall(amount, line)) >= 2)
 
 
-def extract_key_pages(pdf_bytes: bytes, max_pages: int = 40) -> str:
+def extract_key_pages(pdf_bytes: bytes, max_pages: int = 45) -> str:
   doc = fitz.open(stream=pdf_bytes, filetype="pdf")
   pages = [(i + 1, doc[i].get_text("text")) for i in range(len(doc))]
 
   statements = _pick_statement_pages(pages)[:max_pages]
   used = {page_num for page_num, _ in statements}
+
+  must = [
+      (page_num, text) for page_num, text in pages
+      if page_num not in used
+      and any(k in re.sub(r"\s+", "", text.lower()) for k in MUST_KEEP)
+  ][:4]
+  statements = statements + must
+  used.update(page_num for page_num, _ in must)
 
   matched_pages = []
   for page_num, text in pages:
