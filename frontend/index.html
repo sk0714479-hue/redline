@@ -156,7 +156,24 @@
       .promise-table { display: block; overflow-x: auto; }
     }
 
+    .src-list { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+    .src-line { font-size: 10.5px; color: var(--muted, #6b7280); }
+    .src-badge { font-size: 10.5px; padding: 1px 5px; border: 1px solid var(--border); text-decoration: none; white-space: nowrap; }
+    .src-ok { color: #166534; background: #f0fdf4; } .src-check { color: #92400e; background: #fffbeb; }
+    .src-bad { color: #991b1b; background: #fef2f2; } .src-edit { color: #1e40af; background: #eff6ff; }
+    .num-input { width: 110px; padding: 4px 6px; border: 1px solid var(--border); font: inherit; }
+    .audit-extra { margin: 18px 0; } .audit-extra summary { cursor: pointer; }
+    .report-field { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; margin-bottom: 8px; font-family: inherit; }
+    #clientReport { display: none; }
+
     @media print {
+      body.printing-report > *:not(#clientReport) { display: none !important; }
+      body.printing-report #clientReport { display: block; font: 11pt/1.45 Georgia, serif; color: #000; }
+      #clientReport h1 { font-size: 17pt; } #clientReport h2 { font-size: 13pt; margin-top: 16px; }
+      #clientReport table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+      #clientReport td, #clientReport th { border: 1px solid #999; padding: 3px 6px; text-align: left; overflow-wrap: anywhere; }
+      #clientReport td:nth-child(2) { white-space: nowrap; }
+      #clientReport .small { font-size: 9pt; color: #444; }
       header, aside, .chat-bar, .pdf-pane { display: none !important; }
       body, main, .workspace, .split-area, section.viewer { height: auto; overflow: visible; display: block; padding: 0; }
     }
@@ -179,6 +196,7 @@
       <button class="secondary" onclick="exportExcel()">Excel</button>
       <button class="secondary" onclick="togglePdfPane()">Split PDF</button>
       <button class="secondary" onclick="window.print()">Brief</button>
+      <button class="secondary" onclick="showSavedAudits()">Saved</button>
       <label class="file-label" for="pdfInput" id="fileLabel">PDFs</label>
       <button class="secondary" id="clearPdfBtn" onclick="clearPdf()" title="Remove selected PDF(s)" style="display:none;color:var(--high);">✕ PDF</button>
       <input type="file" id="pdfInput" accept=".pdf" multiple />
@@ -624,7 +642,7 @@
         <div class="metrics-grid">
           ${card("Altman Z-Score", fmt(f.altman_z), f.altman_zone || "Inputs: WC/TA, RE/TA, EBIT/TA, MVE/TL, S/TA")}
           ${card("Beneish M-Score", fmt(f.beneish_m), f.beneish_zone || "Inputs: DSRI, GMI, AQI, SGI, DEPI")}
-          ${card("Piotroski F-Score", f.piotroski_max ? `${f.piotroski_f} / ${f.piotroski_max}` : "N/A", "8-point signal check")}
+          ${card("Piotroski F-Score", f.piotroski_max ? `${f.piotroski_f} / ${f.piotroski_max}` : "N/A", `${f.piotroski_max || 0}-point signal check`)}
           ${card("OCF / PAT", fmt(s.ocf_to_pat_pct, "%"), `OCF ${fmtNum(rd.ocf, u)} / PAT ${fmtNum(rd.pat, u)}`)}
         </div>
         <div class="doc-meta-strip">${denomLine}</div>
@@ -643,7 +661,7 @@
         ${promiseHtml}
         ${finTableHtml}
         ${(data.comparison_highlights || []).length ? `<div class="doc-label">Multi-Year Comparison Highlights</div><ul class="highlights-list">${data.comparison_highlights.map(h => `<li>${h}</li>`).join("")}</ul>` : ""}
-        <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice. Market data may be delayed by up to 15 minutes.</p>
+        <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice. Market data may be delayed by up to 15 minutes. <a href="legal.html" target="_blank" rel="noopener">Privacy &amp; Terms</a></p>
       `;
 
       tickIstClock();
@@ -699,7 +717,7 @@
       formData.append("files", files[1]);
       try {
         const res = await fetch(`${API_BASE}/diff`, { method: "POST", body: formData });
-        if (!res.ok) { out.innerHTML = `<p class="doc-body">Server error (${res.status}). Please try again.</p>`; return; }
+        if (!res.ok) { out.innerHTML = `<p class="doc-body">${esc(await serverMessage(res))}</p>`; return; }
         const data = await res.json();
         if (!data.changes?.length) {
           out.innerHTML = `<p class="doc-body">No major sentence changes detected in extracted key pages.</p>`;
@@ -740,7 +758,7 @@
 
       try {
         const res = await fetch(`${API_BASE}/matrix`, { method: "POST", body: formData });
-        if (!res.ok) { out.innerHTML = `<p class="doc-body">Server error (${res.status}). Please try again.</p>`; return; }
+        if (!res.ok) { out.innerHTML = `<p class="doc-body">${esc(await serverMessage(res))}</p>`; return; }
         const data = await res.json();
         const thead = `<tr><th>Company</th>${data.questions.map(q => `<th>${esc(q)}</th>`).join("")}</tr>`;
         const tbody = data.rows.map(r => `<tr><td><strong>${esc(r.company)}</strong></td>${data.questions.map(q => `<td>${esc(r.answers[q] || "N/A")}</td>`).join("")}</tr>`).join("");
@@ -987,7 +1005,7 @@
           <p class="citation-quote">“${f.quote}”</p>
           <div class="citation-foot">Source: Uploaded Filing &nbsp;·&nbsp; Page ${f.page} &nbsp;·&nbsp; <a href="#" onclick="jumpToPdfPage(${Number(f.page) || 0}); return false;">Jump to Page in Split PDF →</a></div>
         </div>
-        <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice.</p>
+        <p class="disclaimer">Educational research tool only. Not SEBI-registered investment advice. <a href="legal.html" target="_blank" rel="noopener">Privacy &amp; Terms</a></p>
       `;
     }
 
@@ -1002,15 +1020,18 @@
 
       try {
         const res = await fetch(`${API_BASE}/analyze`, { method: "POST", headers: { "X-Session-Id": SESSION_ID }, body: formData });
-        if (!res.ok) throw new Error(`Server error ${res.status}`);
+        if (!res.ok) throw new Error(await serverMessage(res));
         reportData = await res.json();
+        saveAudit();
         document.getElementById("sidebarTitle").textContent = `${(reportData.red_flags || []).length} Flag(s) Found`;
         document.getElementById("statusText").textContent = "Audited";
         renderSidebar();
         showOverview();
       } catch (err) {
         document.getElementById("statusText").textContent = "Error";
+        document.getElementById("sidebarTitle").textContent = "Audit failed";
         console.error(err);
+        alert(err instanceof TypeError ? "Could not reach the server. It may be waking up: try again in a minute." : err.message);
       }
     }
 
@@ -1384,6 +1405,253 @@
     renderWatchlist();
     renderSidebar();
     showOverview();
+
+    // ---------- Sources, corrections, warnings, client report, saved audits ----------
+    const AUDIT_STORE = "redline_audits";
+    const FIELDS = [
+      ["revenue", "Revenue"], ["cogs", "Cost of goods sold"], ["pbt", "Profit before tax"], ["interest_expense", "Finance cost"],
+      ["ebit", "EBIT"], ["ebitda", "EBITDA"], ["net_profit", "Net profit"], ["depreciation", "Depreciation"], ["sga", "SG&A expense"],
+      ["operating_cash_flow", "Operating cash flow"], ["capex", "Capex"], ["tax_expense", "Tax expense"], ["cash_tax_paid", "Cash tax paid"],
+      ["disputed_tax", "Disputed tax"], ["deferred_tax_asset", "Deferred tax asset"], ["deferred_tax_liab", "Deferred tax liability"],
+      ["total_assets", "Total assets"], ["current_assets", "Current assets"], ["cash", "Cash"], ["receivables", "Receivables"],
+      ["inventory", "Inventory"], ["ppe", "Property, plant and equipment"], ["total_equity", "Total equity"],
+      ["retained_earnings", "Retained earnings"], ["total_liabilities", "Total liabilities"], ["current_liabilities", "Current liabilities"],
+      ["payables", "Trade payables"], ["total_debt", "Total debt"], ["long_term_debt", "Long-term debt"],
+      ["contingent_liabilities", "Contingent liabilities"], ["related_party_txns", "Related party transactions"],
+      ["audit_fee", "Audit fee"], ["non_audit_fee", "Non-audit fee"], ["ceo_remuneration", "CEO remuneration"],
+      ["promoter_pledge_pct", "Promoter pledge %"], ["shares_outstanding", "Shares outstanding"]
+    ];
+    const FIELD_NAMES = Object.fromEntries(FIELDS);
+    const CARD_FIELDS = {
+      "Tax Expense (P&L)": ["tax_expense", "pbt"], "Cash Tax Paid": ["cash_tax_paid"], "ETR vs Statutory": ["tax_expense", "pbt"],
+      "Disputed Tax": ["disputed_tax"], "Deferred Tax (DTA / DTL)": ["deferred_tax_asset", "deferred_tax_liab"],
+      "Altman Z-Score": ["current_assets", "current_liabilities", "total_assets", "total_equity", "revenue"],
+      "Beneish M-Score": ["receivables", "revenue", "total_assets", "sga"], "Piotroski F-Score": ["net_profit", "operating_cash_flow", "total_assets"],
+      "OCF / PAT": ["operating_cash_flow", "net_profit"], "Audit Fee": ["audit_fee"], "Non-Audit / Audit": ["non_audit_fee", "audit_fee"],
+      "CEO Remuneration": ["ceo_remuneration"], "Promoter Pledge": ["promoter_pledge_pct"],
+      "Contingent / NW": ["contingent_liabilities", "related_party_txns"], "ROE / ROCE": ["net_profit", "total_equity", "pbt"],
+      "Cash Conv. Cycle": ["receivables", "inventory", "payables"], "WACC (Baseline)": ["total_debt", "total_equity", "interest_expense"],
+      "Free Cash Flow": ["operating_cash_flow", "capex"]
+    };
+
+    const isPdfAudit = () => !!(reportData && reportData.source !== "ticker" && reportData.raw_financials);
+
+    async function serverMessage(res) {
+      try { const body = await res.json(); if (typeof body.detail === "string") return body.detail; } catch { }
+      return `Server error (${res.status}). Please try again.`;
+    }
+
+    function readAudits() {
+      try { const list = JSON.parse(localStorage.getItem(AUDIT_STORE) || "[]"); return Array.isArray(list) ? list : []; } catch { return []; }
+    }
+
+    function writeAudits(list) {
+      try { localStorage.setItem(AUDIT_STORE, JSON.stringify(list)); return true; } catch { return false; }
+    }
+
+    function saveAudit() {
+      if (!isPdfAudit()) return;
+      if (!reportData.audit_id) reportData.audit_id = Date.now().toString(36);
+      const list = readAudits().filter(a => a.id !== reportData.audit_id);
+      list.unshift({ id: reportData.audit_id, name: reportData.company_name || "Unnamed", period: reportData.fiscal_period || "", when: new Date().toLocaleString(), data: reportData });
+      // Keep the newest 10, fewer if the browser runs out of room.
+      let keep = list.slice(0, 10);
+      while (keep.length && !writeAudits(keep)) keep = keep.slice(0, -1);
+    }
+
+    function showSavedAudits() {
+      clearActive();
+      const list = readAudits();
+      document.getElementById("docView").innerHTML = `
+        <div class="doc-kicker">Stored in this browser only</div>
+        <h2 class="doc-title">Saved Audits</h2>
+        ${list.length ? `<table class="promise-table"><thead><tr><th>Company</th><th>Period</th><th>Saved</th><th></th></tr></thead><tbody>
+          ${list.map((a, i) => `<tr><td><strong>${esc(a.name)}</strong></td><td>${esc(a.period)}</td><td>${esc(a.when)}</td>
+            <td><button class="secondary" onclick="openAudit(${i})">Open</button> <button class="secondary" onclick="deleteAudit(${i})">Delete</button></td></tr>`).join("")}
+          </tbody></table><p class="doc-body">To ask questions about an old audit, upload its PDF and run the audit again.</p>`
+          : `<p class="doc-body">No saved audits yet. Each PDF audit is saved here automatically.</p>`}`;
+    }
+
+    function openAudit(i) {
+      const item = readAudits()[i];
+      if (!item) return;
+      reportData = item.data;
+      document.getElementById("sidebarTitle").textContent = `${(reportData.red_flags || []).length} Flag(s) Found`;
+      document.getElementById("statusText").textContent = "Saved audit";
+      renderSidebar();
+      showOverview();
+    }
+
+    function deleteAudit(i) {
+      if (!confirm("Delete this saved audit?")) return;
+      const list = readAudits();
+      list.splice(i, 1);
+      writeAudits(list);
+      showSavedAudits();
+    }
+
+    function sourceFor(key) {
+      if (reportData.edited?.[key]) return { status: "edited" };
+      return reportData.sources?.[key] || null;
+    }
+
+    function sourceBadge(key) {
+      const s = sourceFor(key);
+      if (!s) return "";
+      if (s.status === "edited") return `<span class="src-badge src-edit">edited by you</span>`;
+      if (s.status === "missing") return `<span class="src-badge src-bad">not in text: check</span>`;
+      const cls = s.status === "found" ? "src-ok" : "src-check";
+      const label = `${s.status === "found" ? "" : "check "}p.${Number(s.page)}`;
+      return `<a href="#" class="src-badge ${cls}" title="${esc((s.file ? s.file + ": " : "") + s.line)}" onclick="openSource('${key}'); return false;">${label}</a>`;
+    }
+
+    function openSource(key) {
+      const s = reportData.sources?.[key];
+      if (!s?.page) return;
+      // Show the right file when several PDFs are loaded.
+      const file = [...document.getElementById("pdfInput").files].find(f => f.name === s.file);
+      if (!file) return alert(`Page ${s.page}: ${s.line}\n\nAdd ${s.file || "the PDF"} again to open the page.`);
+      if (currentPdfUrl) URL.revokeObjectURL(currentPdfUrl);
+      currentPdfUrl = URL.createObjectURL(file);
+      jumpToPdfPage(Number(s.page));
+    }
+
+    function addAuditExtras() {
+      if (!isPdfAudit()) return;
+      const view = document.getElementById("docView");
+      const raw = reportData.raw_financials;
+
+      view.querySelectorAll(".metric-card").forEach(card => {
+        const fields = CARD_FIELDS[card.querySelector(".metric-label")?.textContent.trim()];
+        if (!fields) return;
+        const tags = fields.filter(f => sourceFor(`current.${f}`)).map(f => `<span class="src-line">${esc(FIELD_NAMES[f])} ${sourceBadge(`current.${f}`)}</span>`);
+        if (tags.length) card.insertAdjacentHTML("beforeend", `<div class="src-list">${tags.join("")}</div>`);
+      });
+
+      const warnings = reportData.warnings || [];
+      const anchor = view.querySelector(".doc-body");
+      if (warnings.length && anchor) {
+        anchor.insertAdjacentHTML("afterend", `<div class="math-alert" style="background:var(--med-bg);border-color:#fde68a;color:var(--med);">
+          <strong>Please check before using:</strong><ul style="margin:6px 0 0 18px;">${warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div>`);
+      }
+
+      const input = (period, field) => {
+        const v = raw[period]?.[field];
+        return `<input class="num-input" type="number" step="any" data-period="${period}" data-field="${field}" value="${v === null || v === undefined ? "" : Number(v)}">`;
+      };
+      const meta = reportData.report_meta || {};
+      const html = `
+        <details class="audit-extra" open>
+          <summary class="doc-label">Check &amp; Correct the Numbers (${esc(raw.unit)})</summary>
+          <p class="metric-chg">Click a page tag to see the source. Correct any wrong figure, then recalculate. This does not use the AI, and the summary and red flags above stay as they were.</p>
+          <div style="overflow-x:auto;"><table class="promise-table"><thead><tr><th>Item</th><th>This year</th><th>Source</th><th>Last year</th><th>Source</th></tr></thead><tbody>
+            ${FIELDS.map(([f, label]) => {
+              const hasPrior = raw.prior && f in raw.prior;
+              return `<tr><td>${label}</td><td>${input("current", f)}</td><td>${sourceBadge(`current.${f}`)}</td>
+                <td>${hasPrior ? input("prior", f) : ""}</td><td>${hasPrior ? sourceBadge(`prior.${f}`) : ""}</td></tr>`;
+            }).join("")}
+          </tbody></table></div>
+          <button class="primary" id="recalcBtn" onclick="recalculateAudit()">Recalculate</button>
+        </details>
+        <div class="doc-label">Client Report</div>
+        <div class="chart-card">
+          <input class="search-input report-field" id="repBy" placeholder="Prepared by" value="${esc(meta.by || "")}">
+          <input class="search-input report-field" id="repFor" placeholder="Prepared for (client)" value="${esc(meta.client || "")}">
+          <textarea class="search-input report-field" id="repNotes" rows="5" placeholder="Your notes and observations">${esc(meta.notes || "")}</textarea>
+          <button class="primary" onclick="downloadReport()">Download report (PDF)</button>
+          <span class="metric-chg">Choose "Save as PDF" in the print window.</span>
+        </div>`;
+      const footer = view.querySelector(".disclaimer");
+      if (footer) footer.insertAdjacentHTML("beforebegin", html); else view.insertAdjacentHTML("beforeend", html);
+    }
+
+    async function recalculateAudit() {
+      const button = document.getElementById("recalcBtn");
+      const audit = reportData;
+      const raw = JSON.parse(JSON.stringify(audit.raw_financials));
+      const edited = { ...(audit.edited || {}) };
+      document.querySelectorAll(".num-input").forEach(el => {
+        const { period, field } = el.dataset;
+        const value = el.value === "" ? null : Number(el.value);
+        raw[period] = raw[period] || {};
+        const before = raw[period][field] ?? null;
+        if (value !== before) edited[`${period}.${field}`] = true;
+        // EBIT is rebuilt from profit and finance cost if either one changes.
+        raw[period][field] = value;
+      });
+      if (!edited["current.ebit"] && (edited["current.pbt"] || edited["current.interest_expense"])) raw.current.ebit = null;
+      button.disabled = true;
+      button.textContent = "Recalculating…";
+      try {
+        const res = await fetch(`${API_BASE}/recalculate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ raw_financials: raw }) });
+        if (!res.ok) throw new Error(await serverMessage(res));
+        const result = await res.json();
+        if (reportData !== audit) return;
+        keepReportMeta();
+        Object.assign(audit, result, { edited });
+        saveAudit();
+        showOverview();
+      } catch (err) {
+        alert(err.message || "Could not reach the server.");
+        button.disabled = false;
+        button.textContent = "Recalculate";
+      }
+    }
+
+    function keepReportMeta() {
+      const by = document.getElementById("repBy");
+      if (!by || !reportData) return;
+      reportData.report_meta = { by: by.value, client: document.getElementById("repFor").value, notes: document.getElementById("repNotes").value };
+    }
+
+    function downloadReport() {
+      if (!isPdfAudit()) return;
+      keepReportMeta();
+      saveAudit();
+      const d = reportData, m = d.math_engine || {}, meta = d.report_meta || {}, raw = d.raw_financials;
+      const unit = raw.unit || "";
+      const show = (v, suffix = "") => v === null || v === undefined ? "N/A" : `${Number(v).toLocaleString("en-IN")}${suffix}`;
+      const rows = [
+        [`Revenue (${unit})`, show(raw.current.revenue)], [`Net profit (${unit})`, show(raw.current.net_profit)],
+        ["Net margin", show(m.dupont?.net_margin_pct, "%")], ["ROE", show(m.dupont?.roe_pct, "%")], ["ROCE", show(m.dupont?.roce_pct, "%")],
+        ["Debt / equity", show(m.solvency?.debt_to_equity, "x")], ["Operating cash flow / profit", show(m.solvency?.ocf_to_pat_pct, "%")],
+        [`Free cash flow (${unit})`, show(m.valuation?.fcf)], ["Effective tax rate", show(m.tax?.effective_tax_rate_pct, "%")],
+        ["Cash conversion cycle", show(m.efficiency?.ccc_days, " days")],
+        ["Altman Z-Score", `${show(m.forensic?.altman_z)} (${m.forensic?.altman_zone || ""})`],
+        ["Piotroski F-Score", `${show(m.forensic?.piotroski_f)} of ${show(m.forensic?.piotroski_max)}`],
+        ["Beneish M-Score", show(m.forensic?.beneish_m)]
+      ];
+      const sourceRows = FIELDS.filter(([f]) => raw.current[f] !== null && raw.current[f] !== undefined).map(([f, label]) => {
+        const s = sourceFor(`current.${f}`) || {};
+        const where = s.status === "edited" ? "Corrected by analyst" : s.page ? `p.${Number(s.page)}${s.status === "search" ? " (to verify)" : ""}` : "Calculated or to verify";
+        return `<tr><td>${label}</td><td>${show(raw.current[f])}</td><td>${where}</td><td>${esc(s.line || "")}</td></tr>`;
+      });
+      document.getElementById("clientReport")?.remove();
+      const page = document.createElement("div");
+      page.id = "clientReport";
+      page.innerHTML = `
+        <h1>${esc(d.company_name || "Company")}: Accounting Review</h1>
+        <p>${esc(d.fiscal_period || "")} · ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}
+          ${meta.by ? `<br>Prepared by: ${esc(meta.by)}` : ""}${meta.client ? `<br>Prepared for: ${esc(meta.client)}` : ""}</p>
+        <h2>Summary</h2><p>${esc(d.summary || "")}</p>
+        ${meta.notes ? `<h2>Analyst Notes</h2><p style="white-space:pre-wrap;">${esc(meta.notes)}</p>` : ""}
+        <h2>Red Flags</h2>
+        ${(d.red_flags || []).length ? d.red_flags.map(f => `<p><strong>${esc(f.severity)}: ${esc(f.title)}</strong> (p.${esc(f.page)})<br>${esc(f.explanation)}${f.quote ? `<br><em>"${esc(f.quote)}"</em>` : ""}</p>`).join("") : "<p>None identified in the pages reviewed.</p>"}
+        <h2>Key Figures and Ratios</h2><table>${rows.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join("")}</table>
+        ${(d.warnings || []).length ? `<h2>Limitations</h2><ul>${d.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+        <h2>Sources</h2><table><tr><th>Item</th><th>Value</th><th>Page</th><th>Line in report</th></tr>${sourceRows.join("")}</table>
+        <p class="small">Prepared with AI assistance from selected pages of the filing. Verify figures against the original report. This is not investment advice or an audit opinion.</p>`;
+      document.body.appendChild(page);
+      document.body.classList.add("printing-report");
+      window.addEventListener("afterprint", () => { document.body.classList.remove("printing-report"); page.remove(); }, { once: true });
+      window.print();
+    }
+
+    const baseShowOverview = showOverview;
+    showOverview = function () {
+      baseShowOverview();
+      addAuditExtras();
+    };
   </script>
 </body>
 </html>
