@@ -749,6 +749,9 @@ async def analyze_pdfs(files: list[UploadFile] = File(...), x_session_id: str = 
   cur = raw_fin.get("current") or {}
   if cur.get("ebit") is None and cur.get("pbt") is not None and cur.get("interest_expense") is not None:
     cur["ebit"] = cur["pbt"] + cur["interest_expense"]
+  # The AI may send this as 24.39 instead of 0.2439, so let Python work it out.
+  cur.pop("effective_tax_rate", None)
+  data["tax_jurisdiction"] = "India (25.17%)"
   data["math_engine"] = compute_all_finance_math(raw_fin)
   # The dashboard reads these for the OCF/PAT, EV and DCF lines.
   data["raw_denominators"] = {
