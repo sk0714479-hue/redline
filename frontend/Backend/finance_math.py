@@ -41,7 +41,7 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
   pat = c.get("net_profit")
   pat_p = p.get("net_profit")
   ocf = c.get("operating_cash_flow")
-  capex = c.get("capex") or 0
+  capex = c.get("capex")
   interest = c.get("interest_expense")
 
   # Tax inputs
@@ -76,7 +76,7 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
   ca_p = p.get("current_assets")
   cl = c.get("current_liabilities")
   cl_p = p.get("current_liabilities")
-  cash = c.get("cash") or 0
+  cash = c.get("cash")
   receivables = c.get("receivables")
   receivables_p = p.get("receivables")
   inventory = c.get("inventory")
@@ -90,10 +90,12 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
 
   equity = c.get("total_equity")
   retained = c.get("retained_earnings") or equity
-  total_debt = c.get("total_debt") or 0
-  total_debt_p = p.get("total_debt") or 0
-  lt_debt = c.get("long_term_debt") or total_debt
-  lt_debt_p = p.get("long_term_debt") or total_debt_p
+  total_debt = c.get("total_debt")
+  total_debt_p = p.get("total_debt")
+  lt_debt = c.get("long_term_debt")
+  lt_debt = total_debt if lt_debt is None else lt_debt
+  lt_debt_p = p.get("long_term_debt")
+  lt_debt_p = total_debt_p if lt_debt_p is None else lt_debt_p
   total_liab = (
       c.get("total_liabilities")
       if c.get("total_liabilities") is not None
@@ -109,7 +111,7 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
   rpt = c.get("related_party_txns")
 
   # 1. Free Cash Flow & Growth
-  fcf = (ocf - abs(capex)) if ocf is not None else None
+  fcf = (ocf - abs(capex)) if None not in (ocf, capex) else None
   rev_growth = (
       safe_div(rev - rev_p, rev_p) if (rev is not None and rev_p) else None
   )
@@ -131,7 +133,7 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
   capital_employed = (
       (assets - cl)
       if (assets is not None and cl is not None)
-      else ((equity + total_debt) if (equity is not None) else None)
+      else ((equity + total_debt) if None not in (equity, total_debt) else None)
   )
   roce = safe_div(ebit, capital_employed)
 
@@ -252,7 +254,7 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
       (
           "Lower LT Debt/Assets",
           (lt_debt / assets) <= (lt_debt_p / assets_p)
-          if assets and assets_p
+          if None not in (lt_debt, lt_debt_p) and assets and assets_p
           else None,
       ),
       (
@@ -285,14 +287,15 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
       f_checks.append({"check": label, "passed": cond})
 
   # 9. Valuation & WACC
-  ev = (mkt_cap + total_debt - cash) if mkt_cap is not None else None
+  ev = (mkt_cap + total_debt - cash) if None not in (mkt_cap, total_debt, cash) else None
   ev_ebitda = safe_div(ev, ebitda) if (ev is not None and ebitda) else None
   fcf_yield = safe_div(fcf, mkt_cap) if (fcf is not None and mkt_cap) else None
-  kd = safe_div(interest, total_debt) if (interest and total_debt > 0) else 0.09
+  kd = safe_div(interest, total_debt) if (interest and total_debt) else 0.09
   ke = 0.07 + 1.0 * 0.055
-  total_cap = (mkt_cap if mkt_cap is not None else (equity or 0)) + total_debt
+  equity_value = mkt_cap if mkt_cap is not None else equity
+  total_cap = (equity_value + total_debt) if None not in (equity_value, total_debt) else 0
   wacc = (
-      ((mkt_cap if mkt_cap is not None else (equity or 0)) / total_cap) * ke
+      (equity_value / total_cap) * ke
       + (total_debt / total_cap) * kd * (1 - tax_rate_for_wacc)
       if total_cap > 0
       else None
@@ -400,7 +403,7 @@ def compute_all_finance_math(raw: Dict[str, Any]) -> Dict[str, Any]:
       "cash_bridge": {
           "ebitda": r2(ebitda),
           "ocf": r2(ocf),
-          "capex": r2(-abs(capex) if capex else 0),
+          "capex": r2(-abs(capex) if capex is not None else None),
           "fcf": r2(fcf),
       },
       "debt_wall": {
