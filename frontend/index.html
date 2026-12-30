@@ -286,8 +286,17 @@
       el.textContent = `IST ${now}`;
     }
 
+    // Keep earlier picks, so PDFs can be added one at a time. "✕ PDF" empties the list.
+    let pickedPdfs = [];
     document.getElementById("pdfInput").addEventListener("change", (e) => {
+      for (const f of e.target.files) {
+        if (!pickedPdfs.some(p => p.name === f.name && p.size === f.size)) pickedPdfs.push(f);
+      }
+      const bag = new DataTransfer();
+      pickedPdfs.forEach(f => bag.items.add(f));
+      e.target.files = bag.files;
       const files = e.target.files;
+      e.target.parentElement.querySelector("#fileLabel").title = pickedPdfs.map(f => f.name).join("\n");
       document.getElementById("fileLabel").textContent = files.length === 1
         ? (files[0].name.length > 16 ? files[0].name.slice(0, 14) + "…" : files[0].name)
         : (files.length > 1 ? `${files.length} PDFs` : "PDFs");
@@ -329,6 +338,8 @@
     function clearPdf() {
       const input = document.getElementById("pdfInput");
       input.value = "";
+      pickedPdfs = [];
+      document.getElementById("fileLabel").title = "";
       document.getElementById("fileLabel").textContent = "PDFs";
       document.getElementById("clearPdfBtn").style.display = "none";
       if (currentPdfUrl) {
