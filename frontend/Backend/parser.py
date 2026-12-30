@@ -7,15 +7,22 @@ KEYWORDS = [
     "emphasis of matter",
     "qualified opinion",
     "contingent liabilities",
+    "disputed",
     "related party",
     "litigation",
     "going concern",
     "default",
     "material uncertainty",
     "notes to accounts",
+    "remuneration",
+    "borrowings",
+    "maturity",
+    "pledge",
+    "tax reconciliation",
+    "cash flow",
 ]
 
-# Phrases that identify the pages of the three main statements.
+# Phrases that identify the pages of the main statements and key footnotes.
 # Spaces are removed before matching, because PDFs often split words ("EQ U ITY").
 # A page matches if, for every group, it contains at least one phrase.
 STATEMENT_RULES = {
@@ -32,12 +39,24 @@ STATEMENT_RULES = {
         [["financingactivities"], ["cashandcashequivalents"]],
         [["investingactivities"], ["purchaseof", "paymentfor", "capitalexpenditure"]],
     ],
+    "tax_notes": [
+        [["taxexpense", "currenttax", "deferredtax"], ["incometaxexpense", "effective", "taxreconciliation"]],
+    ],
+    "borrowings_maturity": [
+        [["borrowings", "currentmaturities", "noncurrent"], ["maturityprofile", "leaseliabilities", "withinoneyear"]],
+    ],
+    "auditor_fees": [
+        [["paymentstoauditors", "auditfees"], ["statutoryaudit", "remunerationtoauditors"]],
+    ],
+    "related_party_kmp": [
+        [["relatedpartytransactions", "keymanagementpersonnel"], ["remunerationofdirectors", "sittingfees"]],
+    ],
 }
 
-MAX_STATEMENT_PAGES = 12
+MAX_STATEMENT_PAGES = 20
 STATEMENT_PAGE_CHARS = 8000
-OTHER_PAGE_CHARS = 4000
-MIN_NUMBERS = 20  # statement pages are full of figures; contents pages are not
+OTHER_PAGE_CHARS = 3500
+MIN_NUMBERS = 18  # statement pages are full of figures; contents pages are not
 
 
 def _statement_type(text: str):
@@ -52,7 +71,10 @@ def _statement_type(text: str):
 
 
 def _is_consolidated(text: str) -> bool:
-  return "consolidated" in re.sub(r"\s+", "", text.lower())
+  squeezed = re.sub(r"\s+", "", text.lower())
+  if "standalone" in squeezed and "consolidated" not in squeezed:
+    return False
+  return "consolidated" in squeezed
 
 
 def _pick_statement_pages(pages):
@@ -63,6 +85,7 @@ def _pick_statement_pages(pages):
     if kind:
       found.setdefault(kind, []).append((page_num, text))
 
+  per_kind = max(1, MAX_STATEMENT_PAGES // len(STATEMENT_RULES))
   chosen = []
   for kind in STATEMENT_RULES:
     candidates = found.get(kind, [])
@@ -71,8 +94,8 @@ def _pick_statement_pages(pages):
     candidates = consolidated or candidates
     # Real statements have the most lines carrying figures.
     candidates = sorted(candidates, key=lambda p: _figure_lines(p[1]), reverse=True)
-    chosen.extend(candidates[: MAX_STATEMENT_PAGES // len(STATEMENT_RULES)])
-  return sorted(chosen)
+    chosen.extend(candidates[:per_kind])
+  return sorted(chosen)[:MAX_STATEMENT_PAGES]
 
 
 def _figure_lines(text: str) -> int:
@@ -81,7 +104,7 @@ def _figure_lines(text: str) -> int:
   return sum(1 for line in text.splitlines() if len(re.findall(amount, line)) >= 2)
 
 
-def extract_key_pages(pdf_bytes: bytes, max_pages: int = 25) -> str:
+def extract_key_pages(pdf_bytes: bytes, max_pages: int = 40) -> str:
   doc = fitz.open(stream=pdf_bytes, filetype="pdf")
   pages = [(i + 1, doc[i].get_text("text")) for i in range(len(doc))]
 
@@ -98,7 +121,7 @@ def extract_key_pages(pdf_bytes: bytes, max_pages: int = 25) -> str:
       matched_pages.append((score, page_num, text))
 
   matched_pages.sort(key=lambda x: x[0], reverse=True)
-  others = sorted(matched_pages[: max_pages - len(statements)], key=lambda x: x[1])
+  others = sorted(matched_pages[: max(0, max_pages - len(statements))], key=lambda x: x[1])
 
   # Statements go first, so they survive any later length limit.
   output = []
